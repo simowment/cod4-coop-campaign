@@ -85,6 +85,14 @@ main()
 	bog_a_local_ambient( "trigger_radius" );
 	bog_a_local_by_flag( "flag_set", "ambush_player" );
 	bog_a_local_by_flag( "flag_set_touching", "player_can_shoot_jav" );
+	// cosmetic touching loops (bog_a_code.gsc:1233-1239 alley badplace, 1715-1723 street lasers): a remote
+	// replay is a set+clear pulse that flipped them on the partner's copy
+	bog_a_local_by_flag( "flag_set_touching", "player_near_alley_building" );
+	bog_a_local_by_flag( "flag_set_touching", "player_nears_first_building" );
+
+	// ending tank talk: pull the partner the moment the first player reaches the tank
+	fast_flag( "reached_ending_area" );
+	level thread bog_a_apartment_door();
 
 	// bridge BMPs: share kills
 	level.coop.handlers[ "bmp" ] = ::bog_a_ev_bmp;
@@ -222,6 +230,33 @@ bog_a_beacon_sync()
 		trig notify( "trigger", level.player );
 		wait 0.5;
 	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// apartment door (bog_a.gsc:1869-1872) opens only after the LOCAL player picked up a javelin. When the
+// squadmate killed the BMPs and the story moved on, a player who never took one was locked out. Open it
+// once the bridge fight is over; if our player picks a javelin up later, the stock rotateyaw( 100 )
+// would swing it a second time -> put it back to the open angles.
+// ---------------------------------------------------------------------------------------------
+
+bog_a_apartment_door()
+{
+	door = getent( "apartment_door", "targetname" );
+	if ( !isdefined( door ) )
+		return;
+	bog_a_wait_flag_init( "player_has_javelin" );
+	bog_a_wait_flag_init( "bmps_are_dead" );
+	while ( !safe_flag( "player_has_javelin" ) && !safe_flag( "bmps_are_dead" ) )
+		wait 0.25;
+	if ( safe_flag( "player_has_javelin" ) || !maps\_coop::in_coop() )
+		return; // stock opens it
+	door rotateyaw( 100, 1, 0.5, 0 );
+	maps\_coop::log( "bog_a: apartment door opened for a player without javelin" );
+	wait 1.1;
+	opened = door.angles;
+	safe_flag_wait( "player_has_javelin" );
+	waittillframeend; // after the stock rotateyaw in the same frame
+	door rotateto( opened, 0.05 );
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -49,6 +49,17 @@ main()
 
 	local_trigger( "t72_kill_player_trigger" );
 
+	// lastSequence spotter handshake (bog_b.gsc:1245-1255, 1606, 1616-1624): set when THIS copy's Price /
+	// door guard reach their nodes. Replicated, the partner's Price started casual_2_spot before he got
+	// there. The triggers that send them are replicated, so every copy's AI get there natively.
+	local_flag( "price_at_spotter" );
+	local_flag( "ok_to_do_spotting" );
+
+	// seaknight end (bog_b.gsc:2005-2011): every player boards himself. Replayed, the first player's
+	// boarding ended the level for a squadmate still at the T72 street; now each copy calls nextmission
+	// when its own player gets in, and the end barrier holds the squad (straggler pulled after 20 s).
+	local_trigger( "player_in_seaknight" );
+
 	// per-copy tank / turret handshakes: each machine drives its own Abrams and T72, so these
 	// must follow this machine's vehicles, not the squadmate's (see header note 10)
 	local_flag( "truck_crush_tank_in_position" ); // bog_b.gsc:494, waited 1820

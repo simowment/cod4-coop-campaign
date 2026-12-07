@@ -83,6 +83,10 @@ main()
 	// share it explicitly, or the straggler's copy never sees the jump and its own end_anim_thread times
 	// out into end_seaknight_leaving -> escape_mission_failed (cargoship.gsc:3721-3731) = squad fail.
 	shared_flag( "end_start_player_anim" );
+	// the partner's jump window is 3 s (cargoship.gsc:3721): the 4 s flag hold alone would miss it
+	fast_flag( "end_start_player_anim" );
+	// catwalk collapse: pull the straggler before his own catwalk falls, not 4 s later
+	fast_flag( "escape_catwalk_madeit" );
 	// end_seaknight_leaving is set by a copy whose 3s jump window ran out (cargoship.gsc:3730); shared it
 	// would kill end_jump on the other copies (endon, cargoship.gsc:3798) while their window is still
 	// open. Local: a late copy still recovers when the squadmate's jump flag arrives within the 5s

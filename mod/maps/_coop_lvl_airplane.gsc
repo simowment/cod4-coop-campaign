@@ -28,7 +28,9 @@
 // 4. Human shield (humanshield 824-892, hostage_timer 2063-2113, human_shield_pain_monitor 1076-1153).
 //    It starts on the replayed player_approach_human_shield trigger on every copy. The playerview
 //    starts at each player's own origin and is deleted after 0.5 s, so the players are not on a rig
-//    together. A straggler far away cannot take the shot. DECISION: 1 s after
+//    together. A straggler far away cannot take the shot. DECISION (0.2.12): player_approach_human_shield
+//    is a scene gate (view spot, r400, grace 2 s): the scene and its hostage timer start on every copy
+//    together, and terrorist_killed / terrorist_wounded are fast flags. Kept as a fallback: 1 s after
 //    human_shield_starting, pull a player farther than 400 units to the designed view spot
 //    (org_humanshield_playerview, origin captured before the stock script moves the entity).
 //    The outcome flags terrorist_killed / terrorist_wounded are replicated, but only the shooter's
@@ -77,6 +79,17 @@ main()
 	org = getent( "org_humanshield_playerview", "targetname" );
 	if ( isdefined( org ) )
 		level.coop_ap_shield_pos = org.origin;
+
+	// cinematic sync: the human shield (slow-mo + 5 s hostage timer) starts on every copy in the same
+	// moment, once the squad is at the view spot (a straggler is moved there after 2 s)
+	if ( isdefined( level.coop_ap_shield_pos ) )
+		scene_gate( "player_approach_human_shield", maps\_coop_scene::spot_at( level.coop_ap_shield_pos[ 0 ], level.coop_ap_shield_pos[ 1 ], level.coop_ap_shield_pos[ 2 ] ), 400, 15, 2 );
+	else
+		scene_gate( "player_approach_human_shield", "buddy", 400, 15, 2 );
+	// the outcome must stop the partner's hostage timer (hostage_timer_cleanup 2057-2060) at once: with
+	// the 4 s hold the partner's 5 s timer (in slow-mo) ran out first -> squad fail after a good shot
+	fast_flag( "terrorist_killed" );
+	fast_flag( "terrorist_wounded" );
 
 	flag_init( "coop_airplane_exit_jump" );
 

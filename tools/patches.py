@@ -60,9 +60,12 @@ PATCHES = LEVEL_PATCHES + [
     {
         'file': 'common_scripts/utility.gsc',
         'edits': [
-            # flag_set: replicate real false->true transitions only (checked before the assignment)
+            # flag_set: a scene gate may hold the set until the squad is ready (maps/_coop_scene.gsc),
+            # then replicate real false->true transitions only (checked before the assignment)
             (r'^\tlevel\.flag\[ message \] = true;\r?\n\tlevel notify\( message \);\r?\n', 'before',
-             '\tif ( isdefined( level.coop_flag_hook ) && isdefined( level.flag[ message ] ) && !level.flag[ message ] )' + NL
+             '\tif ( isdefined( level.coop_flag_gate_hook ) && isdefined( level.flag[ message ] ) && !level.flag[ message ] && [[ level.coop_flag_gate_hook ]]( message ) )' + NL
+             + '\t\treturn;' + NL
+             + '\tif ( isdefined( level.coop_flag_hook ) && isdefined( level.flag[ message ] ) && !level.flag[ message ] )' + NL
              + '\t\t[[ level.coop_flag_hook ]]( message, true );' + NL),
             # flag_clear: replicate clear transitions
             (r'^\t\tlevel\.flag\[ message \] = false;\r?\n\t\tlevel notify\( message \);\r?\n', 'after',

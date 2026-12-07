@@ -71,6 +71,15 @@ main()
 	local_trigger( "tank_killzone_east" );
 	local_trigger( "tank_killzone_west" );
 
+	// tank wave (tanks_deploy village_defend.gsc:3136-3170): objective_all_tanks_destroyed needs every
+	// tank dead on THIS copy (level.tankPop), and vehicle deaths are not replicated -> a tank killed by
+	// the squadmate soft-locked the javelin phase. One death for everyone (VK| events, _coop_levels).
+	vehicle_sync( "tank_backyard_01" );
+	vehicle_sync( "tank_backyard_02" );
+	vehicle_sync( "tank_backyard_03" );
+	vehicle_sync( "tank_backyard_04" );
+	fast_flag( "objective_all_tanks_destroyed" );
+
 	level thread delayed_setup();
 	level thread clacker_remote_sync();
 }

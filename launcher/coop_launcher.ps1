@@ -380,17 +380,22 @@ function Get-PackFiles {
     $own = Join-Path $GameDir "coop_skins\work\previews"; $pv = Join-Path $mod "previews"
     if (Test-Path $own) {
         [void](New-Item -ItemType Directory -Force $pv)
-        Get-ChildItem $own -Filter "*.png" -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(coop|emote)_[a-z0-9_]+\.png$' } | ForEach-Object {
+        Get-ChildItem $own -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^((coop|emote)_[a-z0-9_]+\.(png|gif|pmesh|panim)|_soldier\.pmesh)$' } | ForEach-Object {
             $d = Join-Path $pv $_.Name
             if (-not (Test-Path $d) -or (Get-Item $d).LastWriteTime -lt $_.LastWriteTime) { Copy-Item $_.FullName $d -Force }
         }
     }
     $want = @(); if ($hasSkins) { $want += @(Get-Content $skins | Where-Object { $_ -match '^coop_[a-z0-9_]+$' } | ForEach-Object { "$_.png" }) }
-    if ($hasEmotes) { $want += @(Get-Content $emotes | ForEach-Object { ($_ -split '\|')[0] } | Where-Object { $_ } | ForEach-Object { "emote_" + (($_.ToLower() -replace '[^a-z0-9_]', '_').Trim('_')) + ".png" }) }
+    if ($hasEmotes) {
+        Get-Content $emotes | ForEach-Object { ($_ -split '\|')[0] } | Where-Object { $_ } | ForEach-Object {
+            $base = "emote_" + (($_.ToLower() -replace '[^a-z0-9_]', '_').Trim('_'))
+            $want += "$base.png"; $want += "$base.gif"
+        }
+    }
     $files += @($want | Sort-Object -Unique | Where-Object { Test-Path (Join-Path $pv $_) } | ForEach-Object { "previews/" + $_ })
     if ($hasEmotes) {
         $files += "emotes.txt"
-        $files += @(Get-ChildItem (Join-Path $mod "sound\music") -Filter "coopemote*" -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^coopemote[1-3]_[a-z0-9_]+\.(mp3|wav)$' } | Sort-Object Name | ForEach-Object { "sound/music/" + $_.Name })
+        $files += @(Get-ChildItem (Join-Path $mod "sound\music") -Filter "coopemote*" -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^coopemote[a-z0-9_]+\.(mp3|wav)$' } | Sort-Object Name | ForEach-Object { "sound/music/" + $_.Name })
     }
     return $files
 }
@@ -404,7 +409,31 @@ $EmoteSlots = @(
     "unarmed_waving_stepout",
     "unarmed_walk_slow",
     "unarmed_panickedrun_loop_V1",
-    "unarmed_panickedrun_loop_V2"
+    "unarmed_panickedrun_loop_V2",
+    "unarmed_climb_wall",
+    "unarmed_climb_wall_v3",
+    "unarmed_cowercrouch_react_A",
+    "unarmed_cowercrouch_react_B",
+    "unarmed_pullup_window_guyA",
+    "unarmed_pullup_window_guyA_idle",
+    "unarmed_pullup_window_guyB",
+    "unarmed_runinto_garage",
+    "casual_stand_idle_twitchB",
+    "stand_2_run_F_2",
+    "stand_2_run_L",
+    "stand_2_run_R",
+    "stand_grenade_return_kick",
+    "stand_walk_combat_loop",
+    "CQB_stand_aim2",
+    "CQB_stand_aim4",
+    "CQB_stand_aim5",
+    "CQB_stand_aim6",
+    "CQB_stand_aim8",
+    "CQB_stand_reload_knee",
+    "CQB_stand_reload_steady",
+    "CQB_stand_signal_move_out",
+    "CQB_stand_signal_move_up",
+    "CQB_stand_signal_stop"
 )
 function Write-EmoteScript {
     $mod = Join-Path $GameDir "Mods\coop"
@@ -416,7 +445,7 @@ function Write-EmoteScript {
             if ($f.Count -lt 4) { continue }
             if ($f[0] -notmatch "^[A-Za-z0-9 _.!'-]{1,14}$" -or $EmoteSlots -notcontains $f[1] -or $f[2] -notmatch '^\d{1,5}$') { continue }
             $snd = "undefined"
-            if ($f[3] -match '^coopemote[1-3]_z*_music$') { $snd = "`"$($f[3])`"" }
+            if ($f[3] -match '^(file:Mods/coop/sound/music/coopemote[a-z0-9_]+\.(mp3|wav)|coopemote[1-3]_z*_music)$') { $snd = "`"$($f[3])`"" }
             $slotIdx = [array]::IndexOf($EmoteSlots, $f[1])
             $holdMs = [Math]::Min(30000, [Math]::Max(0, [int]$f[2]))
             $songMs = if ($f.Count -ge 6 -and $f[5] -match '^\d+$') { [Math]::Min(30000, [int]$f[5]) } else { 0 }
@@ -460,7 +489,7 @@ function Install-PackBytes([byte[]]$bytes) {
     Get-ChildItem (Join-Path $mod "previews") -Filter "*.png" -ErrorAction SilentlyContinue | Remove-Item -Force
     $zip = New-Object IO.Compression.ZipArchive((New-Object IO.MemoryStream(, $bytes)), [IO.Compression.ZipArchiveMode]::Read)
     foreach ($e in $zip.Entries) {
-        if ($e.FullName -notmatch '^(mod\.ff|skins\.txt|emotes\.txt|images/coop_[a-z0-9_]+_col\.iwi|sound/music/coopemote[1-3]_[a-z0-9_]+\.(mp3|wav)|previews/(coop|emote)_[a-z0-9_]+\.png)$') { continue }   # nothing else is accepted
+        if ($e.FullName -notmatch '^(mod\.ff|skins\.txt|emotes\.txt|images/coop_[a-z0-9_]+_col\.iwi|sound/music/coopemote[a-z0-9_]+\.(mp3|wav)|previews/(coop|emote)_[a-z0-9_]+\.(png|gif))$') { continue }   # nothing else is accepted
         $dst = Join-Path $mod ($e.FullName -replace '/', '\')
         [void](New-Item -ItemType Directory -Force (Split-Path $dst))
         $r = $e.Open(); $fs = [IO.File]::Create($dst); $r.CopyTo($fs); $fs.Close(); $r.Close()
@@ -992,6 +1021,8 @@ public static class CoopTheme {
                     g.FillEllipse(b, cx - s * .32f, cy + s * .12f, s * .32f, s * .24f);
                     g.DrawLine(p, cx - s * .06f, cy + s * .2f, cx - s * .06f, cy - s * .32f);
                     g.DrawLine(p, cx - s * .06f, cy - s * .32f, cx + s * .25f, cy - s * .22f); break;
+                case "stop":
+                    g.FillRectangle(b, cx - s * .26f, cy - s * .26f, s * .52f, s * .52f); break;
                 case "leave":
                     g.DrawLine(p, cx - s * .1f, cy, cx + s * .42f, cy); g.DrawLines(p, new[] { new PointF(cx + s * .22f, cy - s * .2f), new PointF(cx + s * .42f, cy), new PointF(cx + s * .22f, cy + s * .2f) });
                     g.DrawLines(p, new[] { new PointF(cx + s * .05f, cy - s * .4f), new PointF(cx - s * .4f, cy - s * .4f), new PointF(cx - s * .4f, cy + s * .4f), new PointF(cx + s * .05f, cy + s * .4f) }); break;
@@ -2280,7 +2311,8 @@ $tabStrip.Add_SelectedIndexChanged({
     $pageLobby.Visible = $tabStrip.SelectedIndex -eq 0
     $pageSettings.Visible = $tabStrip.SelectedIndex -eq 1
     $pageEmotes.Visible = $tabStrip.SelectedIndex -eq 2
-    if ($tabStrip.SelectedIndex -eq 2) { Refresh-Emotes }
+    if ($tabStrip.SelectedIndex -eq 2) { Refresh-Emotes; Update-EmoteViewportSkin; $picEmote.SetActive($true) }
+    else { Stop-EmotePreviewAudio; $picEmote.SetActive($false) }
 })
 $cmbMis.Add_SelectedIndexChanged({ if (-not $script:joining) { Update-MissionTile } })
 $txtCode.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq "Enter") { $e.SuppressKeyPress = $true; $btnJoin.PerformClick() } })
@@ -3162,61 +3194,436 @@ if (-not (Test-Path $EmoteLibDir)) {
     if (Test-Path $alt) { $EmoteLibDir = $alt }
 }
 
-$cardWheel = Add-Card $pageEmotes 0 0 348 $PageH "Active Emote Wheel"
-$cardEmoteLib = Add-Card $pageEmotes 360 0 328 $PageH "Emote Library"
+$cardWheel = Add-Card $pageEmotes 0 0 320 $PageH "Installed Emotes"
+$cardEmoteLib = Add-Card $pageEmotes 332 0 356 $PageH "Library & 3D Preview"
 
-# Left: 8 custom slots (mapping to slices 1 to 8 on the in-game wheel)
 $SlotNames = $EmoteSlots
-$SlotSlices = @(1, 2, 3, 4, 5, 6, 7, 8)
 
-$slotPanels = @()
-for ($i = 0; $i -lt 8; $i++) {
-    $sy = 40 + ($i * 32)
-    $lblHdr = New-Lbl ("Slot {0} (Slice {1})" -f ($i + 1), $SlotSlices[$i]) 14 $sy 96 24 -Head -size 8.5 -track 0.1
-    $lblHdr.ForeColor = [CoopTheme]::TextDim
-    $lblVal = New-Lbl "Empty (Default Gesture)" 112 $sy 188 24 -size 10
-    $lblVal.ForeColor = [CoopTheme]::Text
-    $btnClr = New-Btn "" 304 $sy 30 24 "trash"
-    $btnClr.Tag = $i
-    $slotPanels += , @{ hdr = $lblHdr; val = $lblVal; clr = $btnClr; node = $SlotNames[$i]; active = $null }
-    $pageEmotes.Controls.AddRange(@($lblHdr, $lblVal, $btnClr))
-}
-
-$txtEmoteLog = New-Ctl System.Windows.Forms.TextBox 14 300 324 64
+# Left: scrollable list of all installed emotes (up to 32) + Remove button + status log
+$lstInstalled = New-Ctl MilList 14 44 292 200
+$btnRemoveEmote = New-Btn "Remove selected" 14 252 292 30 "trash"
+$txtEmoteLog = New-Ctl System.Windows.Forms.TextBox 14 290 292 74
 $txtEmoteLog.Multiline = $true; $txtEmoteLog.ReadOnly = $true; $txtEmoteLog.ScrollBars = "None"
-$txtEmoteLog.BorderStyle = "None"; $txtEmoteLog.BackColor = [CoopTheme]::Field; $txtEmoteLog.ForeColor = [CoopTheme]::Text; $txtEmoteLog.Font = [CoopTheme]::Body(9.5)
+$txtEmoteLog.BorderStyle = "None"; $txtEmoteLog.BackColor = [CoopTheme]::Field; $txtEmoteLog.ForeColor = [CoopTheme]::Text; $txtEmoteLog.Font = [CoopTheme]::Body(9.0)
 [CoopTheme]::DarkScroll($txtEmoteLog, "DarkMode_Explorer")
-$txtEmoteLog.Text = "Pick an emote in the library on the right, then assign it to any wheel slot (1-8)."
-$pageEmotes.Controls.Add($txtEmoteLog)
+$txtEmoteLog.Text = "Select an emote to preview in 3D (drag to rotate, scroll to zoom). Up to 32 emotes on the in-game multi-page wheel."
+$pageEmotes.Controls.AddRange(@($lstInstalled, $btnRemoveEmote, $txtEmoteLog))
+Add-Frames @($lstInstalled)
 [CoopTheme]::Frame($txtEmoteLog, (S 4))
 
-# Right: library list, preview picture, assign buttons, import buttons
-$lstEmoteLib = New-Ctl MilList 374 44 200 170
-$picEmote = New-Ctl System.Windows.Forms.PictureBox 584 44 92 170; $picEmote.SizeMode = "Zoom"; $picEmote.BackColor = [CoopTheme]::Field
-$pageEmotes.Controls.AddRange(@($lstEmoteLib, $picEmote))
-Add-Frames @($lstEmoteLib, $picEmote)
+# Right: library list, 60 FPS audio-synced 3D skin viewport, audio play/stop + volume slider
+if (-not ("CoopEmoteMci" -as [type])) {
+    Add-Type -ReferencedAssemblies @("System.Windows.Forms", "System.Drawing") -TypeDefinition @"
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Forms;
 
-$lblAssign = New-Lbl "Assign selected emote to wheel slot:" 374 218 304 18 -Head -size 9.5 -track 0.12
-$lblAssign.ForeColor = [CoopTheme]::TextDim
-$pageEmotes.Controls.Add($lblAssign)
+public static class CoopEmoteMci {
+    [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
+    public static extern uint mciSendString(string cmd, StringBuilder ret, int retLen, IntPtr cb);
 
-$assignBtns = @()
-for ($i = 0; $i -lt 8; $i++) {
-    $bx = 374 + (($i % 4) * 76)
-    $by = 238 + ([Math]::Floor($i / 4) * 32)
-    $b = New-Btn ("Slot {0}" -f ($i + 1)) $bx $by 70 28
-    $b.Tag = ($i + 1)
-    $assignBtns += $b
-    $pageEmotes.Controls.Add($b)
+    public static int GetPositionMs() {
+        var sb = new StringBuilder(64);
+        if (mciSendString("status coop_prev position", sb, sb.Capacity, IntPtr.Zero) == 0) {
+            int ms;
+            if (int.TryParse(sb.ToString().Trim(), out ms)) return ms;
+        }
+        return -1;
+    }
 }
 
-$btnImportFN = New-Btn "Import Fortnite..." 374 308 178 34 "plus" 1
-$btnImportFile = New-Btn "Add file..." 558 308 114 34 "folder"
-$pageEmotes.Controls.AddRange(@($btnImportFN, $btnImportFile))
+public class CoopEmoteViewport : Control {
+    // Mesh (PMSH)
+    private int nv, nt;
+    private float[] vx, vy, vz;
+    private ushort[] vbone;
+    private ushort[] t0, t1, t2;
+    private byte[] tr, tg, tb;
+
+    // Anim (PANM)
+    private int nb, nf;
+    private float fps = 30f;
+    private float[] frames; // [f * nb * 12]
+
+    // Runtime buffers
+    private float[] curR; // [nb * 9]
+    private float[] curP; // [nb * 3]
+    private float[] wx, wy, wz, sx, sy, sz;
+    private int[] order;
+    private float[] tdepth;
+
+    private Timer timer;
+    private Stopwatch sw = new Stopwatch();
+    private float yaw = 0.28f; // slight 3/4 front angle
+    private float zoom = 1.0f; // mouse wheel zoom (0.65..2.4)
+    private bool dragging = false;
+    private int dragX = 0;
+    private bool useAudioClock = false;
+    private bool active = false;
+    private string label = "Pick an emote";
+
+    private static readonly int[,] BoneLinks = new int[,] {
+        {0,1},{1,2},{2,3},{3,4},{4,5},
+        {3,6},{6,7},{7,8},{8,9},
+        {3,10},{10,11},{11,12},{12,13},
+        {0,14},{14,15},{15,16},{16,17},
+        {0,18},{18,19},{19,20},{20,21}
+    };
+
+    public CoopEmoteViewport() {
+        this.DoubleBuffered = true;
+        this.SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        this.BackColor = Color.FromArgb(20, 22, 26);
+        this.Cursor = Cursors.SizeWE;
+        timer = new Timer();
+        timer.Interval = 16; // ~60 FPS
+        timer.Tick += (s, e) => { if (active && nf > 0) this.Invalidate(); };
+    }
+
+    public void SetActive(bool on) {
+        active = on;
+        if (on && nf > 0) { if (!sw.IsRunning) sw.Start(); timer.Start(); this.Invalidate(); }
+        else { timer.Stop(); }
+    }
+
+    public void SetAudioClock(bool on) {
+        useAudioClock = on;
+        if (!on) sw.Restart();
+    }
+
+    public void SetLabel(string txt) { label = txt ?? ""; this.Invalidate(); }
+
+    public void LoadMesh(string path) {
+        nv = 0; nt = 0;
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) { this.Invalidate(); return; }
+        try {
+            using (var br = new BinaryReader(File.OpenRead(path))) {
+                var magic = new string(br.ReadChars(4));
+                if (magic != "PMSH") return;
+                nv = br.ReadUInt16();
+                nt = br.ReadUInt16();
+                vx = new float[nv]; vy = new float[nv]; vz = new float[nv]; vbone = new ushort[nv];
+                wx = new float[nv]; wy = new float[nv]; wz = new float[nv];
+                sx = new float[nv]; sy = new float[nv]; sz = new float[nv];
+                for (int i = 0; i < nv; i++) {
+                    vx[i] = br.ReadSingle(); vy[i] = br.ReadSingle(); vz[i] = br.ReadSingle();
+                    vbone[i] = br.ReadUInt16();
+                }
+                t0 = new ushort[nt]; t1 = new ushort[nt]; t2 = new ushort[nt];
+                tr = new byte[nt]; tg = new byte[nt]; tb = new byte[nt];
+                order = new int[nt]; tdepth = new float[nt];
+                for (int i = 0; i < nt; i++) {
+                    t0[i] = br.ReadUInt16(); t1[i] = br.ReadUInt16(); t2[i] = br.ReadUInt16();
+                    tr[i] = br.ReadByte(); tg[i] = br.ReadByte(); tb[i] = br.ReadByte();
+                }
+            }
+        } catch { nv = 0; nt = 0; }
+        this.Invalidate();
+    }
+
+    public bool LoadAnim(string path) {
+        nb = 0; nf = 0; frames = null;
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) { timer.Stop(); this.Invalidate(); return false; }
+        try {
+            using (var br = new BinaryReader(File.OpenRead(path))) {
+                var magic = new string(br.ReadChars(4));
+                if (magic != "PANM") return false;
+                nb = br.ReadUInt16();
+                nf = br.ReadUInt16();
+                fps = br.ReadSingle();
+                if (fps <= 1f) fps = 30f;
+                int total = nf * nb * 12;
+                frames = new float[total];
+                for (int i = 0; i < total; i++) frames[i] = br.ReadSingle();
+                curR = new float[nb * 9];
+                curP = new float[nb * 3];
+            }
+            sw.Restart();
+            if (active) timer.Start();
+            this.Invalidate();
+            return true;
+        } catch { nb = 0; nf = 0; frames = null; timer.Stop(); this.Invalidate(); return false; }
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e) {
+        base.OnMouseDown(e);
+        this.Focus();
+        if (e.Button == MouseButtons.Left) { dragging = true; dragX = e.X; }
+    }
+    protected override void OnMouseMove(MouseEventArgs e) {
+        base.OnMouseMove(e);
+        if (dragging) { yaw += (e.X - dragX) * 0.022f; dragX = e.X; this.Invalidate(); }
+    }
+    protected override void OnMouseUp(MouseEventArgs e) {
+        base.OnMouseUp(e);
+        dragging = false;
+    }
+    protected override void OnMouseWheel(MouseEventArgs e) {
+        base.OnMouseWheel(e);
+        float factor = e.Delta > 0 ? 1.12f : (1f / 1.12f);
+        zoom = Math.Max(0.65f, Math.Min(2.4f, zoom * factor));
+        this.Invalidate();
+    }
+    protected override void OnDoubleClick(EventArgs e) {
+        base.OnDoubleClick(e);
+        yaw = 0.28f; zoom = 1.0f; this.Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics;
+        g.Clear(this.BackColor);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        int W = this.Width, H = this.Height;
+        if (W < 10 || H < 10) return;
+
+        // Floor shadow
+        int floorY = H - 20;
+        using (var pen = new Pen(Color.FromArgb(44, 48, 56), 1f))
+            g.DrawLine(pen, 10, floorY, W - 10, floorY);
+        using (var br = new SolidBrush(Color.FromArgb(30, 34, 42)))
+            g.FillEllipse(br, W / 2 - 36, floorY - 6, 72, 12);
+
+        if (nf <= 0 || frames == null) {
+            using (var br = new SolidBrush(Color.FromArgb(135, 142, 154)))
+            using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                g.DrawString(label, this.Font, br, new RectangleF(4, 4, W - 8, H - 8), sf);
+            return;
+        }
+
+        // Exact audio-clock sync (falls back to Stopwatch when muted/silent)
+        double sec = sw.Elapsed.TotalSeconds;
+        if (useAudioClock) {
+            int ms = CoopEmoteMci.GetPositionMs();
+            if (ms >= 0) sec = ms / 1000.0;
+        }
+        double fpos = (sec * fps) % nf;
+        if (fpos < 0) fpos += nf;
+        int f0 = (int)Math.Floor(fpos) % nf;
+        int f1 = (f0 + 1) % nf;
+        float a = (float)(fpos - Math.Floor(fpos));
+        float ia = 1f - a;
+
+        int o0 = f0 * nb * 12;
+        int o1 = f1 * nb * 12;
+        for (int b = 0; b < nb; b++) {
+            int b0 = o0 + b * 12, b1 = o1 + b * 12;
+            int ro = b * 9, po = b * 3;
+            for (int k = 0; k < 9; k++) curR[ro + k] = frames[b0 + k] * ia + frames[b1 + k] * a;
+            for (int k = 0; k < 3; k++) curP[po + k] = frames[b0 + 9 + k] * ia + frames[b1 + 9 + k] * a;
+        }
+
+        // Camera: CoD4 Z-up, character faces +X; rotate by yaw around Z so yaw=0 shows front
+        float cy = (float)Math.Cos(yaw), syaw = (float)Math.Sin(yaw);
+        float camDist = 152f / zoom;
+        float scale = Math.Min(W, H) * 1.24f;
+        float cx = W * 0.5f;
+        float focusZ = (zoom > 1.0f) ? (zoom - 1.0f) * 20f : 0f;
+        float cyScr = floorY + focusZ * (scale / Math.Max(40f, camDist));
+
+        if (nv > 0 && nt > 0) {
+            for (int i = 0; i < nv; i++) {
+                int b = vbone[i]; if (b >= nb) b = 0;
+                int ro = b * 9, po = b * 3;
+                float lx = vx[i], ly = vy[i], lz = vz[i];
+                float x = curR[ro + 0] * lx + curR[ro + 1] * ly + curR[ro + 2] * lz + curP[po + 0];
+                float y = curR[ro + 3] * lx + curR[ro + 4] * ly + curR[ro + 5] * lz + curP[po + 1];
+                float z = curR[ro + 6] * lx + curR[ro + 7] * ly + curR[ro + 8] * lz + curP[po + 2];
+                // Orbit around Z: front is +X -> camera at +X looking toward origin
+                float rx = y * cy - x * syaw;
+                float ry = x * cy + y * syaw;
+                wx[i] = rx; wy[i] = ry; wz[i] = z;
+                float denom = camDist - ry;
+                if (denom < 20f) denom = 20f;
+                float k = scale / denom;
+                sx[i] = cx + rx * k;
+                sy[i] = cyScr - (z - 2f) * k;
+                sz[i] = denom;
+            }
+
+            int vis = 0;
+            for (int i = 0; i < nt; i++) {
+                int a0 = t0[i], a1 = t1[i], a2 = t2[i];
+                // Screen-space area check (skip degenerate triangles)
+                float area = (sx[a1] - sx[a0]) * (sy[a2] - sy[a0]) - (sy[a1] - sy[a0]) * (sx[a2] - sx[a0]);
+                if (Math.Abs(area) < 0.15f) continue;
+                order[vis] = i;
+                tdepth[vis] = sz[a0] + sz[a1] + sz[a2];
+                vis++;
+            }
+            Array.Sort(tdepth, order, 0, vis);
+            // Draw farthest (largest depth) first -> nearest last
+            var poly = new PointF[3];
+            for (int k = vis - 1; k >= 0; k--) {
+                int ti = order[k];
+                int a0 = t0[ti], a1 = t1[ti], a2 = t2[ti];
+                // World-space normal for Lambertian shading
+                float ux = wx[a1] - wx[a0], uy = wy[a1] - wy[a0], uz = wz[a1] - wz[a0];
+                float vx1 = wx[a2] - wx[a0], vy1 = wy[a2] - wy[a0], vz1 = wz[a2] - wz[a0];
+                float nx = uy * vz1 - uz * vy1;
+                float ny = uz * vx1 - ux * vz1;
+                float nz = ux * vy1 - uy * vx1;
+                float nlen = (float)Math.Sqrt(nx * nx + ny * ny + nz * nz);
+                float shade = 0.72f;
+                if (nlen > 1e-5f) {
+                    float inv = 1f / nlen;
+                    // Key light from front-top-right (0.35, 0.75, 0.56)
+                    float dot = Math.Abs((nx * 0.35f + ny * 0.75f + nz * 0.56f) * inv);
+                    shade = 0.38f + 0.68f * dot;
+                }
+                int r = Math.Min(255, (int)(tr[ti] * shade));
+                int gr = Math.Min(255, (int)(tg[ti] * shade));
+                int bl = Math.Min(255, (int)(tb[ti] * shade));
+                poly[0] = new PointF(sx[a0], sy[a0]);
+                poly[1] = new PointF(sx[a1], sy[a1]);
+                poly[2] = new PointF(sx[a2], sy[a2]);
+                using (var br = new SolidBrush(Color.FromArgb(r, gr, bl)))
+                    g.FillPolygon(br, poly);
+            }
+        } else {
+            // Clean 3D articulated skeleton fallback if no .pmesh exists
+            var pts = new PointF[nb];
+            for (int b = 0; b < nb; b++) {
+                float x = curP[b * 3 + 0], y = curP[b * 3 + 1], z = curP[b * 3 + 2];
+                float rx = y * cy - x * syaw;
+                float ry = x * cy + y * syaw;
+                float k = scale / Math.Max(20f, camDist - ry);
+                pts[b] = new PointF(cx + rx * k, cyScr - (z - 2f) * k);
+            }
+            for (int i = 0; i < BoneLinks.GetLength(0); i++) {
+                int p0 = BoneLinks[i, 0], p1 = BoneLinks[i, 1];
+                if (p0 >= nb || p1 >= nb) continue;
+                Color c = (p1 >= 6 && p1 <= 9) || (p1 >= 14 && p1 <= 17) ? Color.FromArgb(90, 195, 255)
+                        : (p1 >= 10 && p1 <= 13) || (p1 >= 18 && p1 <= 21) ? Color.FromArgb(255, 115, 95)
+                        : Color.FromArgb(232, 188, 72);
+                using (var pen = new Pen(c, 3f)) g.DrawLine(pen, pts[p0], pts[p1]);
+            }
+        }
+    }
+}
+
+public class CoopVolSlider : Control {
+    private int val = 50;
+    private bool drag = false;
+    public event EventHandler ValueChanged;
+    public int Value {
+        get { return val; }
+        set { int v = Math.Max(0, Math.Min(100, value)); if (v != val) { val = v; this.Invalidate(); if (ValueChanged != null) ValueChanged(this, EventArgs.Empty); } }
+    }
+    public CoopVolSlider() {
+        this.DoubleBuffered = true;
+        this.Cursor = Cursors.Hand;
+        this.BackColor = Color.FromArgb(20, 22, 26);
+    }
+    private void SetFromX(int x) {
+        int pad = 8, w = Math.Max(1, this.Width - pad * 2);
+        this.Value = (int)Math.Round(100.0 * (x - pad) / w);
+    }
+    protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); drag = true; SetFromX(e.X); }
+    protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); if (drag) SetFromX(e.X); }
+    protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); drag = false; }
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(this.BackColor);
+        int pad = 8, w = Math.Max(1, this.Width - pad * 2), cy = this.Height / 2;
+        using (var br = new SolidBrush(Color.FromArgb(46, 50, 58)))
+            g.FillRectangle(br, pad, cy - 2, w, 4);
+        int fx = pad + (int)Math.Round(w * val / 100.0);
+        using (var br = new SolidBrush(Color.FromArgb(228, 178, 56))) {
+            g.FillRectangle(br, pad, cy - 2, Math.Max(0, fx - pad), 4);
+            g.FillEllipse(br, fx - 5, cy - 5, 10, 10);
+        }
+    }
+}
+"@
+}
+
+$lstEmoteLib = New-Ctl MilList 346 44 166 224
+$picEmote = New-Ctl CoopEmoteViewport 520 44 156 192
+$btnEmoteAudio = New-Btn "" 520 242 28 26 "music"
+$sldEmoteVol = New-Ctl CoopVolSlider 554 242 122 26
+$sldEmoteVol.Value = 50
+$pageEmotes.Controls.AddRange(@($lstEmoteLib, $picEmote, $btnEmoteAudio, $sldEmoteVol))
+Add-Frames @($lstEmoteLib, $picEmote)
+
+$script:emoteAudioPlaying = $false
+$script:emoteAudioFile = $null
+
+function Update-EmoteViewportSkin {
+    $sk = if ($settings.skin) { $settings.skin } else { "_soldier" }
+    $mesh = $null
+    foreach ($name in @("$sk.pmesh", "_soldier.pmesh")) {
+        foreach ($dir in @($PreviewDir, (Join-Path $GameDir "Mods\coop\previews"))) {
+            $cand = Join-Path $dir $name
+            if (Test-Path $cand) { $mesh = $cand; break }
+        }
+        if ($mesh) { break }
+    }
+    $picEmote.LoadMesh($mesh)
+}
+
+function Set-EmotePreviewVolume([int]$pct) {
+    $v = [Math]::Max(0, [Math]::Min(1000, $pct * 10))
+    [void][CoopEmoteMci]::mciSendString("setaudio coop_prev volume to $v", $null, 0, [IntPtr]::Zero)
+}
+
+function Stop-EmotePreviewAudio {
+    if ($script:emoteAudioPlaying) {
+        [void][CoopEmoteMci]::mciSendString("stop coop_prev", $null, 0, [IntPtr]::Zero)
+        [void][CoopEmoteMci]::mciSendString("close coop_prev", $null, 0, [IntPtr]::Zero)
+        $script:emoteAudioPlaying = $false
+    }
+    $picEmote.SetAudioClock($false)
+    $btnEmoteAudio.Glyph = "music"; $btnEmoteAudio.Invalidate()
+}
+
+function Play-EmotePreviewAudio([string]$path) {
+    Stop-EmotePreviewAudio
+    if (-not $path -or -not (Test-Path $path)) { return }
+    $script:emoteAudioFile = $path
+    $rc = [CoopEmoteMci]::mciSendString("open `"$path`" type mpegvideo alias coop_prev", $null, 0, [IntPtr]::Zero)
+    if ($rc -ne 0) {
+        $rc = [CoopEmoteMci]::mciSendString("open `"$path`" alias coop_prev", $null, 0, [IntPtr]::Zero)
+        if ($rc -ne 0) { return }
+    }
+    [void][CoopEmoteMci]::mciSendString("set coop_prev time format milliseconds", $null, 0, [IntPtr]::Zero)
+    Set-EmotePreviewVolume $sldEmoteVol.Value
+    $rc = [CoopEmoteMci]::mciSendString("play coop_prev repeat", $null, 0, [IntPtr]::Zero)
+    if ($rc -ne 0) { $rc = [CoopEmoteMci]::mciSendString("play coop_prev", $null, 0, [IntPtr]::Zero) }
+    if ($rc -eq 0) {
+        $script:emoteAudioPlaying = $true
+        $picEmote.SetAudioClock($true)
+        $btnEmoteAudio.Glyph = "stop"; $btnEmoteAudio.Invalidate()
+    } else {
+        [void][CoopEmoteMci]::mciSendString("close coop_prev", $null, 0, [IntPtr]::Zero)
+    }
+}
+
+$sldEmoteVol.Add_ValueChanged({
+    if ($script:emoteAudioPlaying) { Set-EmotePreviewVolume $sldEmoteVol.Value }
+    elseif ($sldEmoteVol.Value -gt 0 -and $script:emoteAudioFile) { Play-EmotePreviewAudio $script:emoteAudioFile }
+})
+$btnEmoteAudio.Add_Click({
+    if ($script:emoteAudioPlaying) { Stop-EmotePreviewAudio }
+    elseif ($script:emoteAudioFile) { Play-EmotePreviewAudio $script:emoteAudioFile }
+})
+$form.Add_FormClosing({ Stop-EmotePreviewAudio; $picEmote.SetActive($false) })
+
+$btnInstallSel = New-Btn "Install selected" 346 280 330 32 "plus" 1
+$btnImportFile = New-Btn "Add file..." 346 320 160 32 "plus"
+$btnImportFN = New-Btn "Import folder..." 516 320 160 32 "folder"
+$pageEmotes.Controls.AddRange(@($btnInstallSel, $btnImportFile, $btnImportFN))
 
 $tipEmotes = New-Tip
-$tipEmotes.SetToolTip($btnImportFN, "Export any Fortnite emote directly by name using fnexport.")
-$tipEmotes.SetToolTip($btnImportFile, "Import a custom .ueanim, .glb, or .fbx animation file.")
+$tipEmotes.SetToolTip($btnInstallSel, "Install the selected library emote into the next free slot (up to 32).")
+$tipEmotes.SetToolTip($btnImportFile, "Import any .glb, .fbx, .bvh, or .ueanim animation (+ optional .mp3/.wav music).")
+$tipEmotes.SetToolTip($btnImportFN, "Batch-import all emote subfolders from a directory.")
+$tipEmotes.SetToolTip($picEmote, "Drag horizontally to rotate  |  Mouse wheel to zoom  |  Double-click to reset")
 
 function Get-ActiveEmotesMap {
     $mod = Join-Path $GameDir "Mods\coop"
@@ -3227,7 +3634,7 @@ function Get-ActiveEmotesMap {
         foreach ($line in (Get-Content $txt)) {
             $f = $line -split '\|'
             if ($f.Count -ge 4 -and $map.ContainsKey($f[1])) {
-                $hasMusic = ($f[3] -match '^coopemote[1-3]')
+                $hasMusic = ($f[3] -match '^(file:|coopemote[1-3])')
                 $sec = [Math]::Round(([int]$f[2]) / 1000.0, 1)
                 $map[$f[1]] = @{ name = $f[0]; node = $f[1]; ms = [int]$f[2]; sec = $sec; music = $hasMusic }
             }
@@ -3256,25 +3663,18 @@ function Get-EmoteLibraryList {
 
 function Refresh-Emotes {
     $activeMap = Get-ActiveEmotesMap
-    $activeCount = 0
-    for ($i = 0; $i -lt 8; $i++) {
-        $sp = $slotPanels[$i]
-        $act = $activeMap[$sp.node]
-        $sp.active = $act
-        if ($act) {
-            $activeCount++
-            $mIcon = if ($act.music) { "  [music]" } else { "" }
-            $durTxt = if ($act.ms -le 0) { "loop" } else { "$($act.sec)s" }
-            $sp.val.Text = "$($act.name) ($durTxt)$mIcon"
-            $sp.val.ForeColor = [CoopTheme]::Gold
-            $sp.clr.Visible = $true
-        } else {
-            $sp.val.Text = "Empty (Default Gesture)"
-            $sp.val.ForeColor = [CoopTheme]::TextDim
-            $sp.clr.Visible = $false
-        }
+    $script:InstalledEmotes = @()
+    $lstInstalled.Items.Clear()
+    $slotNum = 0
+    foreach ($node in $SlotNames) {
+        $act = $activeMap[$node]
+        if (-not $act) { continue }
+        $slotNum++
+        $script:InstalledEmotes += $act
+        $mIcon = if ($act.music) { "  [music]" } else { "" }
+        [void]$lstInstalled.Items.Add(("{0}. {1}{2}" -f $slotNum, $act.name, $mIcon))
     }
-    $cardWheel.Right = "$activeCount/8 active"
+    $cardWheel.Right = "$($script:InstalledEmotes.Count)/32 installed"
 
     $script:EmoteLib = @(Get-EmoteLibraryList)
     $lstEmoteLib.Items.Clear()
@@ -3282,25 +3682,56 @@ function Refresh-Emotes {
         $m = if ($e.music) { "  [music]" } else { "" }
         [void]$lstEmoteLib.Items.Add("$($e.name)$m")
     }
-    $cardEmoteLib.Right = "$($script:EmoteLib.Count) available"
+    $cardEmoteLib.Right = "$($script:EmoteLib.Count) in library"
     $pageEmotes.Redraw()
+}
+
+function Preview-EmoteById([string]$eid, [string]$libPath) {
+    Stop-EmotePreviewAudio
+    $script:emoteAudioFile = $null
+    if (-not $eid) { [void]$picEmote.LoadAnim($null); return }
+    $clean = ($eid.ToLower() -replace '[^a-z0-9_]', '_').Trim('_')
+    Update-EmoteViewportSkin
+    $panim = $null
+    foreach ($key in @($clean, ($clean -replace '_', ''))) {
+        foreach ($dir in @($PreviewDir, (Join-Path $GameDir "Mods\coop\previews"))) {
+            $cand = Join-Path $dir ("emote_" + $key + ".panim")
+            if (Test-Path $cand) { $panim = $cand; break }
+        }
+        if ($panim) { break }
+    }
+    if (-not $picEmote.LoadAnim($panim)) { $picEmote.SetLabel("No 3D preview") }
+    $audio = $null
+    foreach ($key in @($clean, ($clean -replace '_', ''))) {
+        $modMusic = Join-Path $GameDir ("Mods\coop\sound\music\coopemote_" + $key + ".mp3")
+        if (Test-Path $modMusic) { $audio = $modMusic; break }
+    }
+    if (-not $audio -and $libPath -and (Test-Path $libPath)) {
+        $a = @(Get-ChildItem $libPath -Include "*.mp3","*.wav" -File -ErrorAction SilentlyContinue)
+        if ($a.Count -gt 0) { $audio = $a[0].FullName }
+    }
+    if ($audio) {
+        $script:emoteAudioFile = $audio
+        if ($sldEmoteVol.Value -gt 0) { Play-EmotePreviewAudio $audio }
+    }
 }
 
 $lstEmoteLib.Add_SelectedIndexChanged({
     $i = $lstEmoteLib.SelectedIndex
-    if ($picEmote.Image) { $old = $picEmote.Image; $picEmote.Image = $null; $old.Dispose() }
     if ($i -lt 0 -or $i -ge $script:EmoteLib.Count) { return }
-    $eid = $script:EmoteLib[$i].id
-    $png = Get-PreviewPng ("emote_" + $eid + ".png"); if (-not $png) { $png = Join-Path $PreviewDir ("emote_" + $eid + ".png") }
-    if (Test-Path $png) {
-        $bytes = [IO.File]::ReadAllBytes($png); $raw = [System.Drawing.Image]::FromStream((New-Object IO.MemoryStream(, $bytes)))
-        try { $picEmote.Image = [CoopTheme]::KeyBackground($raw); $raw.Dispose() } catch { $picEmote.Image = $raw }
-    }
+    $item = $script:EmoteLib[$i]
+    Preview-EmoteById $item.id $item.path
+})
+
+$lstInstalled.Add_SelectedIndexChanged({
+    $i = $lstInstalled.SelectedIndex
+    if ($i -lt 0 -or $i -ge $script:InstalledEmotes.Count) { return }
+    $act = $script:InstalledEmotes[$i]
+    Preview-EmoteById $act.name $null
 })
 
 function Enable-EmoteControls([bool]$enabled) {
-    foreach ($sp in $slotPanels) { $sp.clr.Enabled = $enabled }
-    foreach ($b in $assignBtns) { $b.Enabled = $enabled }
+    $btnRemoveEmote.Enabled = $enabled; $btnInstallSel.Enabled = $enabled
     $btnImportFN.Enabled = $enabled; $btnImportFile.Enabled = $enabled
 }
 
@@ -3340,48 +3771,32 @@ $emoteTimer.Add_Tick({
 })
 $emoteTimer.Start()
 
-for ($i = 0; $i -lt 8; $i++) {
-    $tipEmotes.SetToolTip($slotPanels[$i].clr, "Clear this slot (reverts to stock gesture)")
-    $slotPanels[$i].clr.Add_Click({
-        $idx = [int]$this.Tag
-        $panel = $slotPanels[$idx]
-        if ($panel.active) {
-            Start-EmoteTool @("remove", $panel.active.name) ("Removing " + $panel.active.name + "...")
-        }
-    })
-}
+$btnRemoveEmote.Add_Click({
+    $i = $lstInstalled.SelectedIndex
+    if ($i -lt 0 -or $i -ge $script:InstalledEmotes.Count) {
+        $txtEmoteLog.Text = "Select an installed emote on the left to remove it."
+        return
+    }
+    $act = $script:InstalledEmotes[$i]
+    Start-EmoteTool @("remove", $act.name) ("Removing " + $act.name + "...")
+})
 
-function Assign-SelectedToSlot([int]$slotNum) {
+$btnInstallSel.Add_Click({
     $i = $lstEmoteLib.SelectedIndex
     if ($i -lt 0 -or $i -ge $script:EmoteLib.Count) {
-        $txtEmoteLog.Text = "Please pick an emote in the library list first."
+        $txtEmoteLog.Text = "Select an emote in the library first."
         return
     }
     $item = $script:EmoteLib[$i]
-    Start-EmoteTool @("add", $item.id, "--slot", "$slotNum") ("Assigning " + $item.name + " to Slot " + $slotNum + "...")
-}
-
-foreach ($b in $assignBtns) {
-    $b.Add_Click({ Assign-SelectedToSlot [int]$this.Tag })
-}
+    Start-EmoteTool @("add", $item.id) ("Installing " + $item.name + "...")
+})
 
 $btnImportFN.Add_Click({
-    Add-Type -AssemblyName Microsoft.VisualBasic
-    $name = [Microsoft.VisualBasic.Interaction]::InputBox("Enter the Fortnite emote name to export (e.g. Electro Shuffle):", "Import Fortnite Emote", "")
-    if (-not $name -or -not $name.Trim()) { return }
-    $name = $name.Trim()
-    $bat = Join-Path $GameDir "tools\fnexport.bat"
-    if (-not (Test-Path $bat)) {
-        $alt = Join-Path $GameDir "cod4-coop\tools\fnexport.bat"
-        if (Test-Path $alt) { $bat = $alt }
-    }
-    if (-not (Test-Path $bat)) { $txtEmoteLog.Text = "fnexport.bat not found."; return }
-    $clean = ($name.ToLower() -replace '[^a-z0-9]', '_').Trim('_')
-    $dest = Join-Path $EmoteLibDir $clean
-    $script:emoteOut = [IO.Path]::GetTempFileName()
-    $script:emoteProc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c `"$bat`" export `"$name`" `"$dest`"" -NoNewWindow -PassThru -RedirectStandardOutput $script:emoteOut -RedirectStandardError "$($script:emoteOut).err"
-    Enable-EmoteControls $false
-    $txtEmoteLog.Text = "Exporting Fortnite emote '$name'..."
+    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dlg.Description = "Pick a folder containing emote subfolders (animations + optional music)"
+    if (Test-Path $EmoteLibDir) { $dlg.SelectedPath = $EmoteLibDir }
+    if ($dlg.ShowDialog() -ne "OK") { return }
+    Start-EmoteTool @("add-all", $dlg.SelectedPath) ("Importing all emotes from " + (Split-Path -Leaf $dlg.SelectedPath) + "...")
 })
 
 $btnImportFile.Add_Click({

@@ -199,3 +199,28 @@ Setup: Virtual Display Driver 25.7.23 (monitor at x=1920), `tools/bg.ps1` (allow
 - flip_auto stays "the facing the detector picks" (the launcher shows "set by you" when flip differs).
 - Arms hanging > ~60 deg below horizontal still need the markers checked (reviewer's "A-pose 30 deg" test
   was Draven's 37 deg A-pose rotated 30 more = 67 deg; real T->A poses up to 60 deg are 1-5% H on Luigi).
+
+## Cinematic sync + level-end barrier (0.2.12, 2026-11-21)
+- Scene gates (`mod/maps/_coop_scene.gsc`, `scene_gate( flag, spot, radius, timeout, grace, freeze )`): the
+  flag_set patch now asks `level.coop_flag_gate_hook` first; a gated flag set on any copy is HELD, the copy
+  sends `CS|flag|start`, every copy shows "Cutscene - waiting for your squad", a player not within radius of the
+  spot ("buddy" = the starter's pose, or an entity/struct/targetname; undefined = each copy must set the flag
+  itself) is revived and moved there after `grace` s, each copy sends `CS|flag|here`, the host sends
+  `CS|flag|go` when all are ready (or after `timeout`), and every copy sets the flag locally in the same frame
+  (not re-sent). Verified airplane vip: client pulled after 2.05 s, release on host/client 38 ms apart.
+- Level end: `on_nextmission` no longer lets the host leave first. Every copy that reaches nextmission sends
+  `EB|here` (re-sent every 5 s: survives a host checkpoint reload) and waits invulnerable; the host sends `E|`
+  when all connected non-bot slots are there or after `level.coop.end_timeout` (60 s, killhouse 900). A
+  straggler gets "Your squad has finished the mission - catch up!" and is moved to the finished squadmate
+  after `level.coop.end_pull_after` (20 s, killhouse never). Verified aftermath (both, client-first).
+- `fast_flag()` (no 4 s hold), `set_only_flag()` (clears never travel: scoutsniper stealth ping-pong),
+  `no_down_flag()` + soft down on rigs/turrets/carries (no stance changes -> no "All stances disallowed"),
+  `links_trigger()` (a replayed rig trigger revives a downed player first), `vehicle_sync()` (`VK|name`;
+  SP vehicle deaths are script notifies: dodamage gets refunded by friendlyfire_shield, so the receiver
+  notifies "death" when the damage did not take; verified village_defend tanks), `sustain_remote_touch()`
+  (re-notify a touch trigger while a squadmate's puppet stands in it: lfb blast door / elevator),
+  `local_by_flag()`, `level.coop_fail_filter`, `level.coop.fail_local` (killhouse course fails are per player).
+- Harness: scene_test.py kills only the PIDs it started and refuses to launch next to a running game, uses
+  port 29470, detects a level change ("ended", not a stall), checks gates/flags on both sides, log
+  expect/forbid regexes, `target: both`, `shot` steps. Test cmds: where, flagstate, trig, tptrig, killvehicle,
+  gates, endstate. Plans: tools/scene_plans_sync.json (43 plans, 21 levels).

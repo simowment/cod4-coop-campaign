@@ -58,6 +58,7 @@ avatar_think( slot )
 			{
 				a hide();
 				a.coop_hidden = true;
+				a maps\_coop_puppet::log_vis( "avatar", slot, "hidden", "offline" );
 			}
 			wait 0.25;
 			continue;
@@ -122,6 +123,10 @@ avatar_step( slot, pos, yaw )
 		{
 			self hide();
 			self.coop_hidden = true;
+			why = "level hide_count " + level.coop.hide_count;
+			if ( ( flags & 32 ) != 0 )
+				why = "remote linked/hidden flag";
+			self maps\_coop_puppet::log_vis( "avatar", slot, "hidden", why );
 		}
 		self.coop_shots_skip = true;
 		return;
@@ -134,6 +139,7 @@ avatar_step( slot, pos, yaw )
 		{
 			self show();
 			self.coop_hidden = false;
+			self maps\_coop_puppet::log_vis( "avatar", slot, "shown", "" );
 		}
 		self.coop_goal = undefined;
 	}

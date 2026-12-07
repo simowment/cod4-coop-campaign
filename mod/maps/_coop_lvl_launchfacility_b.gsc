@@ -60,6 +60,16 @@ main()
 	level thread lfb_remote_wall_blow();
 	level thread lfb_codes_uploaded_cleanup();
 	level thread lfb_elevator_pull();
+
+	// in_volume / in_the_elevator (1257-1274, 2007-2017) wait for a "trigger" while every ally is inside.
+	// Our poller replays only the moment a player ENTERS: if the squadmate went in before Price got
+	// there, this copy never closed the blast door (straggler killed in the tubes = squad fail) or never
+	// started the lift. Keep re-notifying while a squadmate stands inside.
+	sustain_remote_touch( "shut_blast_door", "blast_door_player_clip_on" );
+	sustain_remote_touch( "standing_in_elevator", "elevator_player_clip_on" );
+	// the countdown stops on codes_uploaded (709-718): no 4 s hold, or a last-second upload fails the
+	// partner's copy
+	fast_flag( "codes_uploaded" );
 }
 
 // Our main() runs inside _load::main, before the level script's own flag_init calls (stock 117-172).

@@ -68,8 +68,9 @@ armada_scenes()
 
 	// final breach: bring a straggler to the stack-up point. i_hear_him is created by _load from the
 	// script_flag_true of trigger_final_volume (its flag_init in armada.gsc:105 is commented out)
-	armada_wait_flag_init( "i_hear_him" );
-	pull_on_flag( "i_hear_him", "trigger_start_final_breach", 1500 );
+	// Scene gate: the breach is only armed once the whole squad is at the stack-up point (a straggler is
+	// moved there after 4 s), so nobody misses the room and the end dialogue starts together
+	scene_gate( "i_hear_him", "trigger_start_final_breach", 1000, 25, 4 );
 }
 
 armada_wait_flag_init( flagName )

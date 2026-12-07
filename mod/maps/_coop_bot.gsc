@@ -18,6 +18,9 @@ init()
 	c = level.coop;
 	if ( !c.active || !c.ishost )
 		return;
+	c.bot_mode = "follow";   // follow | aggressive | hold | stealth
+	c.bot_hold_pos = undefined;
+	c.bot_skill = 1;         // 0 normal, 1 veteran, 2 elite
 	n = 0;
 	for ( s = 1; s < c.max; s++ )
 	{
@@ -29,6 +32,94 @@ init()
 	}
 	if ( n > 0 )
 		maps\_coop::log( "bots: " + n );
+}
+
+set_mode( mode, hold_pos )
+{
+	c = level.coop;
+	c.bot_mode = mode;
+	if ( isdefined( hold_pos ) )
+		c.bot_hold_pos = hold_pos;
+	else if ( mode == "hold" )
+		c.bot_hold_pos = level.player.origin;
+	else
+		c.bot_hold_pos = undefined;
+	maps\_coop::log( "bots: mode=" + mode );
+}
+
+set_skill( lvl )
+{
+	level.coop.bot_skill = lvl;
+	maps\_coop::log( "bots: skill=" + lvl );
+}
+
+regroup_all()
+{
+	c = level.coop;
+	c.bot_regroup_seq = gettime();
+	maps\_coop::log( "bots: regroup requested" );
+}
+
+// Find any downed human squadmate (host or connected client) and their position
+find_downed_ally()
+{
+	c = level.coop;
+	p = level.player;
+	if ( c.down )
+	{
+		res = spawnstruct();
+		res.slot = c.slot;
+		res.origin = p.origin;
+		return res;
+	}
+	best = undefined;
+	bestd = 999999;
+	for ( s = 0; s < c.max; s++ )
+	{
+		if ( s == c.slot || is_bot( s ) )
+			continue;
+		if ( !maps\_coop::slot_connected( s ) )
+			continue;
+		if ( !isdefined( c.downed[ s ] ) || !c.downed[ s ] )
+			continue;
+		pos = undefined;
+		if ( isdefined( c.puppets ) && isdefined( c.puppets[ s ] ) )
+			pos = c.puppets[ s ].origin;
+		else
+			pos = ( fgetarg( s, 0 ), fgetarg( s, 1 ), fgetarg( s, 2 ) );
+		if ( !isdefined( pos ) || ( pos[ 0 ] == 0 && pos[ 1 ] == 0 && pos[ 2 ] == 0 ) )
+			continue;
+		d = distance( pos, p.origin );
+		if ( d < bestd )
+		{
+			bestd = d;
+			best = spawnstruct();
+			best.slot = s;
+			best.origin = pos;
+		}
+	}
+	return best;
+}
+
+// Nearest living enemy near a reference point (used by aggressive mode)
+find_enemy_near( origin, maxdist )
+{
+	axis = getaiarray( "axis" );
+	best = undefined;
+	bestd = maxdist;
+	for ( i = 0; i < axis.size; i++ )
+	{
+		ai = axis[ i ];
+		if ( !isalive( ai ) || ( isdefined( ai.ignoreme ) && ai.ignoreme ) )
+			continue;
+		d = distance( ai.origin, origin );
+		if ( d < bestd )
+		{
+			bestd = d;
+			best = ai;
+		}
+	}
+	return best;
 }
 
 is_bot( slot )
@@ -116,26 +207,37 @@ bot_eye( b )
 	return b.origin + ( 0, 0, h );
 }
 
-// nearest enemy the bot can actually see
+// highest-priority enemy the bot can actually see (closer + threatening the player)
 find_target( slot, b )
 {
 	eye = bot_eye( b );
 	ignore = level.coop.puppets[ slot ];
 	axis = getaiarray( "axis" );
 	best = undefined;
-	bestd = 2200;
+	bestscore = 999999;
+	porg = level.player.origin;
 	for ( i = 0; i < axis.size; i++ )
 	{
 		ai = axis[ i ];
 		if ( !isalive( ai ) || ( isdefined( ai.ignoreme ) && ai.ignoreme ) )
 			continue;
 		d = distance( ai.origin, b.origin );
-		if ( d >= bestd )
+		if ( d >= 2400 )
 			continue;
 		if ( !sighttracepassed( eye, ai geteye(), false, ignore ) )
 			continue;
-		best = ai;
-		bestd = d;
+		// Prefer enemies close to the bot or threatening the player
+		score = d;
+		dp = distance( ai.origin, porg );
+		if ( dp < 600 )
+			score -= ( 600 - dp ) * 0.5;
+		if ( isdefined( ai.enemy ) && ai.enemy == level.player )
+			score -= 350;
+		if ( score < bestscore )
+		{
+			best = ai;
+			bestscore = score;
+		}
 	}
 	return best;
 }
@@ -252,8 +354,18 @@ bot_think( slot, idx )
 				trail_pop( b );
 		}
 
+		if ( isdefined( c.bot_regroup_seq ) && ( !isdefined( b.regroup_seen ) || b.regroup_seen != c.bot_regroup_seq ) )
+		{
+			b.regroup_seen = c.bot_regroup_seq;
+			b.origin = spot_behind_host( idx );
+			b.trail = [];
+			b.speed = 0;
+		}
 		d = distance( b.origin, p.origin );
-		if ( d > 1400 || abs( b.origin[ 2 ] - p.origin[ 2 ] ) > 300 )
+		mode = "follow";
+		if ( isdefined( c.bot_mode ) )
+			mode = c.bot_mode;
+		if ( mode != "hold" && ( d > 1400 || abs( b.origin[ 2 ] - p.origin[ 2 ] ) > 300 ) )
 		{
 			// left behind (host teleported, fell, or the trail got lost): regroup
 			b.origin = spot_behind_host( idx );
@@ -263,13 +375,15 @@ bot_think( slot, idx )
 
 		goal = undefined;
 		want = 0;
-		if ( c.down )
+		downed = find_downed_ally();
+		if ( isdefined( downed ) )
 		{
-			// host is down: go straight to them and revive
+			// any human squadmate is down: sprint straight to them and revive
 			b.following = false;
-			if ( d > 44 )
+			dd = distance( b.origin, downed.origin );
+			if ( dd > 48 )
 			{
-				goal = p.origin;
+				goal = downed.origin;
 				want = 250;
 			}
 			else
@@ -278,9 +392,19 @@ bot_think( slot, idx )
 					b.revive_start = now;
 				if ( now - b.revive_start > 3000 )
 				{
-					bot_send( slot, "V|" + c.slot );
+					bot_send( slot, "V|" + downed.slot );
 					b.revive_start = undefined;
 				}
+			}
+		}
+		else if ( mode == "hold" && isdefined( c.bot_hold_pos ) )
+		{
+			b.revive_start = undefined;
+			hd = distance( b.origin, c.bot_hold_pos );
+			if ( hd > 64 )
+			{
+				goal = c.bot_hold_pos;
+				want = level.coop.anim_speed[ "run_f" ];
 			}
 		}
 		else
@@ -302,9 +426,6 @@ bot_think( slot, idx )
 					goal = b.trail[ 0 ];
 				else
 					goal = p.origin;
-				// pace like a person: walk to close a small gap, run for a bigger one, sprint to catch up,
-				// and never slower than the host is moving (speeds match the puppet's walk/run/sprint anims)
-				// only the anims' natural speeds (walk / run / sprint), so the body's root motion matches
 				sp = level.coop.anim_speed;
 				gap = d - spacing;
 				hv = length( p getvelocity() );
@@ -317,6 +438,16 @@ bot_think( slot, idx )
 					want = sp[ "crouch_f" ];
 				else if ( p getstance() == "prone" )
 					want = sp[ "crawl" ];
+			}
+			else if ( mode == "aggressive" && !isdefined( b.target ) )
+			{
+				// Assault mode: advance toward nearby enemies while staying within 650u of host
+				en = find_enemy_near( p.origin, 900 );
+				if ( isdefined( en ) && distance( b.origin, en.origin ) > 240 && distance( b.origin, p.origin ) < 600 )
+				{
+					goal = en.origin;
+					want = level.coop.anim_speed[ "run_f" ];
+				}
 			}
 		}
 
@@ -371,8 +502,10 @@ bot_think( slot, idx )
 		if ( tick % 100 == 0 && getdvar( "coop_debug" ) == "1" )
 			debug_axis( slot, b );
 
-		// combat
-		if ( tick % 5 == 0 )
+		// combat (stealth mode holds fire unless player is downed)
+		if ( mode == "stealth" && !isdefined( downed ) )
+			b.target = undefined;
+		else if ( tick % 5 == 0 )
 		{
 			t = find_target( slot, b );
 			if ( !isdefined( t ) || !isdefined( b.target ) || t != b.target )
@@ -385,30 +518,52 @@ bot_think( slot, idx )
 				maps\_coop::log( "bot " + slot + " target down after " + b.shots + " shots" );
 			b.target = undefined;
 		}
+		// Crouch tactically when stationary in a firefight
+		if ( !moving && isdefined( b.target ) && b.stance == 0 && !isdefined( b.revive_start ) )
+			b.stance = 1;
 		firing = false;
-		if ( isdefined( b.target ) && !c.down )
+		if ( isdefined( b.target ) && !isdefined( b.revive_start ) )
 		{
 			ang = vectortoangles( b.target geteye() - ( 0, 0, 8 ) - bot_eye( b ) );
-			// aim error is picked once per burst: per-frame jitter would twitch the body every frame
 			b.pitch = ang[ 0 ] + b.aim_p;
-			b.yaw = turn_toward( b.yaw, ang[ 1 ] + b.aim_y, 30 );
-			// short reaction time, then 3-round bursts
-			if ( now - b.seen_since > 450 && now >= b.next_shot && b.weapon != "" )
+			b.yaw = turn_toward( b.yaw, ang[ 1 ] + b.aim_y, 34 );
+			react = 350;
+			burst_len = 4;
+			spread = 1.0;
+			pause_lo = 300;
+			pause_hi = 650;
+			if ( isdefined( c.bot_skill ) && c.bot_skill == 0 )
+			{
+				react = 500;
+				burst_len = 3;
+				spread = 1.6;
+				pause_lo = 500;
+				pause_hi = 950;
+			}
+			else if ( isdefined( c.bot_skill ) && c.bot_skill == 2 )
+			{
+				react = 180;
+				burst_len = 5;
+				spread = 0.35;
+				pause_lo = 180;
+				pause_hi = 360;
+			}
+			if ( now - b.seen_since > react && now >= b.next_shot && b.weapon != "" )
 			{
 				b.shots++;
 				b.burst++;
 				if ( getdvar( "coop_debug" ) == "1" && b.shots % 6 == 1 )
 					maps\_coop::log( "bot " + slot + " fires at " + b.target.origin + " dist " + int( distance( b.target.origin, b.origin ) ) );
 				firing = true;
-				if ( b.burst >= 3 )
+				if ( b.burst >= burst_len )
 				{
 					b.burst = 0;
-					b.aim_p = randomfloatrange( -1.2, 1.2 );
-					b.aim_y = randomfloatrange( -1.5, 1.5 );
-					b.next_shot = now + randomintrange( 450, 900 );
+					b.aim_p = randomfloatrange( 0 - spread, spread );
+					b.aim_y = randomfloatrange( 0 - spread * 1.2, spread * 1.2 );
+					b.next_shot = now + randomintrange( pause_lo, pause_hi );
 				}
 				else
-					b.next_shot = now + 110;
+					b.next_shot = now + 95;
 			}
 		}
 		else
@@ -805,17 +960,54 @@ spawn_real_bot( slot, idx )
 		return undefined;
 	}
 	guy.coop_bot_slot = slot;
+	guy.coop_applied_skin = c.bot_skin;
 	if ( c.bot_skin != "" )
 	{
 		guy detachall(); // a skin is one complete model: drop the soldier's head and gear
 		guy setmodel( c.bot_skin );
 		maps\_coop::log( "bot " + slot + ": wearing " + guy.model + " attachments " + guy getattachsize() );
 	}
-	guy.goalradius = 160 + idx * 48;
+	guy.pushable = true;
+	guy.fixednode = false;
+	guy.goalradius = 140 + idx * 44;
 	guy setgoalpos( p.origin ); // never setgoalentity( player ): fatal unless the player is on a friendly chain
 	c.bot_ai[ slot ] = guy;
 	maps\_coop::log( "bot " + slot + ": real AI '" + guy.classname + "' from spawner at " + org );
 	return guy;
+}
+
+watch_ai_shots( guy, st )
+{
+	guy endon( "death" );
+	level endon( "coop_stop" );
+	for ( ;; )
+	{
+		guy waittill( "weapon_fired" );
+		st.shots++;
+		st.last_fire = gettime();
+	}
+}
+
+apply_ai_tuning( guy, mode, skill )
+{
+	if ( mode == "stealth" )
+	{
+		guy.ignoreall = true;
+		guy.ignoreme = true;
+		guy.pacifist = true;
+	}
+	else
+	{
+		guy.ignoreall = false;
+		guy.ignoreme = false;
+		guy.pacifist = false;
+	}
+	if ( skill == 0 )
+		guy.baseaccuracy = 0.7;
+	else if ( skill == 2 )
+		guy.baseaccuracy = 4.0;
+	else
+		guy.baseaccuracy = 1.6;
 }
 
 bot_ai_think( slot, idx, guy )
@@ -824,12 +1016,20 @@ bot_ai_think( slot, idx, guy )
 	p = level.player;
 	b = spawnstruct();
 	b.origin = guy.origin;
+	b.shots = 0;
+	b.last_fire = 0;
+	level thread watch_ai_shots( guy, b );
 	last = guy.origin;
 	weapon = "";
 	revive_start = undefined;
+	revive_walk_since = undefined;
 	tick = 0;
+	ever_moved = false;
 	still_since = gettime();
 	still_at = guy.origin;
+	last_mode = "";
+	last_skill = -1;
+	regroup_seen = c.bot_regroup_seq;
 	for ( ;; )
 	{
 		if ( !isdefined( guy ) || !isalive( guy ) )
@@ -837,24 +1037,82 @@ bot_ai_think( slot, idx, guy )
 			c.bot_ai[ slot ] = undefined;
 			return;
 		}
-		// frozen by the level (it never moves although the host is far): hand over to the scripted bot
-		if ( distance( guy.origin, still_at ) > 16 || distance( guy.origin, p.origin ) < guy.goalradius + 64 || isdefined( c.hidden ) || maps\_coop::player_linked() )
+		tick++;
+		now = gettime();
+		mode = "follow";
+		if ( isdefined( c.bot_mode ) )
+			mode = c.bot_mode;
+		skill = 1;
+		if ( isdefined( c.bot_skill ) )
+			skill = c.bot_skill;
+
+		// Live skin switching on real AI bot
+		if ( !isdefined( guy.coop_applied_skin ) || guy.coop_applied_skin != c.bot_skin )
+		{
+			guy.coop_applied_skin = c.bot_skin;
+			if ( c.bot_skin != "" )
+			{
+				guy detachall();
+				guy setmodel( c.bot_skin );
+			}
+			bot_announce_skin( slot );
+		}
+
+		// Apply tactical mode & accuracy tuning when changed
+		if ( mode != last_mode || skill != last_skill )
+		{
+			last_mode = mode;
+			last_skill = skill;
+			apply_ai_tuning( guy, mode, skill );
+			guy.coop_goal = undefined; // force immediate repath
+		}
+
+		// Manual regroup / TP request from Mod Menu
+		if ( isdefined( c.bot_regroup_seq ) && ( !isdefined( regroup_seen ) || regroup_seen != c.bot_regroup_seq ) )
+		{
+			regroup_seen = c.bot_regroup_seq;
+			tp = node_near( spot_behind_host( idx ), p.origin );
+			guy teleport( tp, ( 0, p getplayerangles()[ 1 ], 0 ) );
+			guy setgoalpos( p.origin );
+			guy.coop_goal = p.origin;
+			still_at = guy.origin;
+			still_since = now;
+		}
+
+		// Smart stuck / frozen detection: never mistake taking cover in combat for being frozen!
+		in_combat = isdefined( guy.enemy ) && isalive( guy.enemy ) && ( now - b.last_fire < 4000 );
+		if ( distance( guy.origin, still_at ) > 16 )
+		{
+			ever_moved = true;
+			still_at = guy.origin;
+			still_since = now;
+		}
+		else if ( distance( guy.origin, p.origin ) < guy.goalradius + 80 || mode == "hold" || in_combat || isdefined( c.hidden ) || maps\_coop::player_linked() )
 		{
 			still_at = guy.origin;
-			still_since = gettime();
+			still_since = now;
 		}
-		else if ( gettime() - still_since > 2500 )
+		else if ( !ever_moved && now - still_since > 3500 )
 		{
-			maps\_coop::log( "bot " + slot + ": real AI does not move in " + level.script + ", using the scripted bot" );
+			// Level genuinely locks extra AI from frame 1 (e.g. killhouse): hand over to scripted bot
+			maps\_coop::log( "bot " + slot + ": real AI locked by " + level.script + ", using the scripted bot" );
 			c.bot_ai_frozen = true;
 			c.bot_ai[ slot ] = undefined;
-			c.bot_place = guy.origin; // the scripted bot takes over where the soldier stood: no visible jump
+			c.bot_place = guy.origin;
 			guy stop_magic_bullet_shield();
 			guy delete();
 			return;
 		}
-		tick++;
-		now = gettime();
+		else if ( ever_moved && now - still_since > 6000 && distance( guy.origin, p.origin ) > 650 )
+		{
+			// Stuck on geometry/closed door: warp cleanly to a nav node near the host instead of deleting AI
+			tp = node_near( spot_behind_host( idx ), p.origin );
+			guy teleport( tp, ( 0, p getplayerangles()[ 1 ], 0 ) );
+			guy.coop_goal = undefined;
+			still_at = guy.origin;
+			still_since = now;
+		}
+
 		if ( tick % 100 == 1 )
 			bot_announce_skin( slot );
 		if ( tick % 20 == 1 && isdefined( guy.weapon ) && ( guy.weapon != weapon || tick % 100 == 1 ) )
@@ -865,44 +1123,98 @@ bot_ai_think( slot, idx, guy )
 		linked = isdefined( c.hidden ) || maps\_coop::player_linked();
 		d = distance( guy.origin, p.origin );
 		// left behind (host teleported or rode away): rejoin once the host is on foot again
-		if ( !linked && d > 1500 )
-			guy teleport( spot_behind_host( idx ), ( 0, guy.angles[ 1 ], 0 ) );
-		// host down: go to them and revive, like a medic; then follow again
-		if ( c.down )
+		if ( !linked && mode != "hold" && d > 1300 )
 		{
-			guy.goalradius = 40;
-			guy setgoalpos( p.origin );
-			if ( d < 80 )
+			guy teleport( node_near( spot_behind_host( idx ), p.origin ), ( 0, p getplayerangles()[ 1 ], 0 ) );
+			guy.coop_goal = undefined;
+		}
+
+		// Any human squadmate down: rush to them and revive (with warp fallback if pathing is blocked)
+		downed = find_downed_ally();
+		if ( isdefined( downed ) )
+		{
+			dd = distance( guy.origin, downed.origin );
+			guy.goalradius = 48;
+			guy setgoalpos( downed.origin );
+			if ( dd < 90 )
 			{
+				revive_walk_since = undefined;
 				if ( !isdefined( revive_start ) )
 					revive_start = now;
 				if ( now - revive_start > 3000 )
 				{
-					bot_send( slot, "V|" + c.slot );
+					bot_send( slot, "V|" + downed.slot );
 					revive_start = undefined;
+				}
+			}
+			else
+			{
+				revive_start = undefined;
+				if ( !isdefined( revive_walk_since ) )
+					revive_walk_since = now;
+				else if ( now - revive_walk_since > 7000 && dd > 200 )
+				{
+					guy teleport( node_near( downed.origin, downed.origin ), ( 0, guy.angles[ 1 ], 0 ) );
+					revive_walk_since = now;
 				}
 			}
 		}
 		else
 		{
-			if ( isdefined( revive_start ) || guy.goalradius == 40 )
+			revive_start = undefined;
+			revive_walk_since = undefined;
+			if ( mode == "hold" && isdefined( c.bot_hold_pos ) )
 			{
-				revive_start = undefined;
-				guy.goalradius = 160 + idx * 48;
+				if ( guy.goalradius != 96 )
+					guy.goalradius = 96;
+				if ( !isdefined( guy.coop_goal ) || distance( guy.coop_goal, c.bot_hold_pos ) > 16 )
+				{
+					guy.coop_goal = c.bot_hold_pos;
+					guy setgoalpos( c.bot_hold_pos );
+				}
 			}
-			// the level's spawn logic sets a huge goal radius (= "already there, stand still"): keep ours
-		if ( !c.down && guy.goalradius != 160 + idx * 48 )
-			guy.goalradius = 160 + idx * 48;
-		// follow: re-target where the host is when they have moved off (the stock friendly follow does the same)
-			if ( tick % 4 == 0 && ( !isdefined( guy.coop_goal ) || distance( guy.coop_goal, p.origin ) > 64 ) )
+			else if ( mode == "aggressive" )
 			{
-				guy.coop_goal = p.origin;
-				guy setgoalpos( p.origin );
+				// Push aggressively toward nearby enemies while staying tethered within 750u of host
+				want_r = 200 + idx * 40;
+				if ( guy.goalradius != want_r )
+					guy.goalradius = want_r;
+				if ( tick % 8 == 0 )
+				{
+					en = find_enemy_near( p.origin, 950 );
+					target_pos = p.origin;
+					if ( isdefined( en ) && distance( en.origin, p.origin ) < 800 )
+					{
+						// Advance 65% of the way toward the enemy so the bot flanks/engages without suiciding across the map
+						target_pos = p.origin + vectorscale( en.origin - p.origin, 0.65 );
+					}
+					if ( !isdefined( guy.coop_goal ) || distance( guy.coop_goal, target_pos ) > 72 )
+					{
+						guy.coop_goal = target_pos;
+						guy setgoalpos( node_near( target_pos, p.origin ) );
+					}
+				}
+			}
+			else
+			{
+				// Follow / Stealth: tighter formation when out of combat, wider cover radius in firefights
+				want_r = 128 + idx * 44;
+				if ( in_combat )
+					want_r = 220 + idx * 44;
+				if ( guy.goalradius != want_r )
+					guy.goalradius = want_r;
+				if ( tick % 4 == 0 && ( !isdefined( guy.coop_goal ) || distance( guy.coop_goal, p.origin ) > 56 ) )
+				{
+					guy.coop_goal = p.origin;
+					guy setgoalpos( p.origin );
+				}
 			}
 		}
+
 		if ( tick % 20 == 0 && getdvar( "coop_debug" ) == "1" )
-			maps\_coop::log( "botai " + slot + " at " + guy.origin + " host " + p.origin + " d " + int( d ) + " goalradius " + guy.goalradius + " fixednode " + guy.fixednode + " ignoreall " + guy.ignoreall + " pose " + guy.a.pose + " move " + guy.a.movement );
-		// pose for remote friends (the host sees the real AI; the bot slot's puppet stays hidden here)
+			maps\_coop::log( "botai " + slot + " mode=" + mode + " at " + guy.origin + " host " + p.origin + " d " + int( d ) + " goalradius " + guy.goalradius + " shots " + b.shots );
+
+		// Pose + combat state for remote friends (including shots, ADS, and aim pitch!)
 		vel = vectorscale( guy.origin - last, 20 );
 		last = guy.origin;
 		b.origin = guy.origin;
@@ -915,10 +1227,22 @@ bot_ai_think( slot, idx, guy )
 				stance = 2;
 		}
 		flags = stance;
+		firing_now = ( now - b.last_fire < 200 );
+		pitch = 0;
+		yaw = guy.angles[ 1 ];
+		if ( isdefined( guy.enemy ) && isalive( guy.enemy ) )
+		{
+			flags += 4; // ADS / aiming
+			aim_ang = vectortoangles( guy.enemy geteye() - guy geteye() );
+			pitch = aim_ang[ 0 ];
+		}
+		if ( firing_now )
+			flags += 8;
 		if ( linked )
 			flags += 32;
-		flags += maps\_coop_puppet::gait_bits( vel, guy.angles[ 1 ] );
-		bot_pose( slot, b, flags, 0, guy.angles[ 1 ] );
+		flags += ( b.shots % 256 ) * 256;
+		flags += maps\_coop_puppet::gait_bits( vel, yaw );
+		bot_pose( slot, b, flags, pitch, yaw );
 		wait 0.05;
 	}
 }

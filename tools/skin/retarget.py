@@ -715,14 +715,90 @@ def _pose_diff(Wa, Wb):
     return float(np.max(np.abs(Wa - Wb)))
 
 
-def preview(cod, poses, path, title=''):
-    """stick figure of the CoD skeleton at 6 moments, front and side"""
+def preview_gif(cod, poses, gif_path, fps=30.0):
+    """Render an animated dark-themed GIF of the retargeted CoD4 skeleton for the launcher Emotes tab."""
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return None
+    W, P = poses
+    F = P.shape[0]
+    if F <= 0:
+        return None
+    skip = re.compile(r'^(tag_|j_(coat|knee_bulge|kneebuldge|shorts|brow|cheek|eye|lip|levator|mouth|jaw|helmet|gasmask|'
+                      r'nvg|chin|collar|shoulderraise|elbow_bulge|head_end|gun)|joint)')
+    edges = []
+    for k, nm in enumerate(cod.names):
+        p = cod.parents[k]
+        if p <= 0 or skip.match(nm) or skip.match(cod.names[p]):
+            continue
+        if nm.endswith('_le') or '_le_' in nm:
+            col = (90, 195, 255)    # left side: cyan-blue
+        elif nm.endswith('_ri') or '_ri_' in nm:
+            col = (255, 115, 95)    # right side: coral
+        else:
+            col = (232, 188, 72)    # spine / head: gold
+        edges.append((p, k, col))
+
+    # Sample up to 60 frames at ~15 fps so the GIF stays smooth and lightweight
+    target_fps = 15.0
+    step = max(1, int(round(fps / target_fps)))
+    idxs = list(range(0, F, step))
+    if len(idxs) > 75:
+        idxs = [int(round(x)) for x in np.linspace(0, F - 1, 75)]
+    dur_ms = max(40, int(round(1000.0 * step / max(1.0, fps))))
+
+    # 2x supersampled canvas for crisp lines, downscaled to 160x196
+    cw, ch = 320, 392
+    bg = (20, 22, 26)
+    frames = []
+    for f in idxs:
+        im = Image.new('RGB', (cw, ch), bg)
+        dr = ImageDraw.Draw(im)
+        # Subtle floor ellipse & horizon line
+        floor_y = ch - 44
+        dr.line([(24, floor_y), (cw - 24, floor_y)], fill=(42, 46, 54), width=2)
+        dr.ellipse([(cw // 2 - 70, floor_y - 10), (cw // 2 + 70, floor_y + 12)], fill=(28, 31, 38))
+
+        def proj(pt):
+            # Slight 3/4 angle so depth motion reads clearly
+            x = pt[1] * 0.92 + pt[0] * 0.38
+            z = pt[2]
+            sx = cw * 0.5 + x * 3.8
+            sy = floor_y - z * 4.2
+            return (sx, sy)
+
+        for p_idx, k_idx, col in edges:
+            a = proj(P[f, p_idx])
+            b = proj(P[f, k_idx])
+            dr.line([a, b], fill=col, width=5)
+            dr.ellipse([(b[0] - 4, b[1] - 4), (b[0] + 4, b[1] + 4)], fill=col)
+        # Head circle
+        for k, nm in enumerate(cod.names):
+            if nm == 'j_head':
+                hx, hy = proj(P[f, k])
+                dr.ellipse([(hx - 14, hy - 14), (hx + 14, hy + 14)], outline=(232, 188, 72), width=4)
+                break
+        frames.append(im.resize((160, 196), Image.Resampling.LANCZOS).convert('P', palette=Image.Palette.ADAPTIVE, colors=64))
+
+    os.makedirs(os.path.dirname(gif_path), exist_ok=True)
+    frames[0].save(gif_path, save_all=True, append_images=frames[1:], duration=dur_ms, loop=0, optimize=True)
+    return gif_path
+
+
+def preview(cod, poses, path, title='', fps=30.0):
+    """Render an animated GIF (next to path) and optional static PNG sheet of the CoD skeleton."""
+    gif_path = os.path.splitext(path)[0] + '.gif'
+    try:
+        preview_gif(cod, poses, gif_path, fps=fps)
+    except Exception:
+        pass
     try:
         import matplotlib
         matplotlib.use('Agg')
         import matplotlib.pyplot as plt
     except ImportError:
-        return None
+        return gif_path if os.path.isfile(gif_path) else None
     W, P = poses
     F = P.shape[0]
     pick = sorted(set(int(round(x)) for x in np.linspace(0, F - 1, 6)))

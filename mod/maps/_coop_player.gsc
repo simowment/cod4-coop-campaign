@@ -39,7 +39,7 @@ watch_health()
 	{
 		level.player waittill_either_damage_or_frame();
 		c = level.coop;
-		if ( c.down || !in_squad() || isdefined( c.allow_death ) )
+		if ( c.down || !in_squad() || isdefined( c.allow_death ) || ( isdefined( c.god_mode ) && c.god_mode ) )
 			continue;
 		if ( !isalive( level.player ) )
 			return;
@@ -75,16 +75,39 @@ go_down()
 	p enableinvulnerability();
 	c.saved_ignoreme = p.ignoreme;
 	p.ignoreme = true;
-	p allowstand( false );
-	p allowcrouch( false );
-	p allowsprint( false );
-	p setstance( "prone" );
+	// On a rig, a vehicle seat, a turret or while carrying (the level already disallowed some stances)
+	// disallowing stand+crouch leaves a linked player with none: fatal script error. Go down "soft":
+	// invulnerable and ignored, but the stance is left alone.
+	c.down_soft = down_must_be_soft();
+	if ( !c.down_soft )
+	{
+		p allowstand( false );
+		p allowcrouch( false );
+		p allowsprint( false );
+		p setstance( "prone" );
+	}
+	else
+		maps\_coop::log( "downed on a rig / turret: soft down (stances untouched)" );
 	p shellshock( "default", 3 );
 	maps\_coop::send( "D|1" );
 	maps\_coop::log( "downed" );
 	thread downed_hud();
 	thread bleed_out();
 	check_wipe();
+}
+
+down_must_be_soft()
+{
+	c = level.coop;
+	if ( maps\_coop::player_linked() )
+		return true;
+	if ( isdefined( level.onMark19 ) && level.onMark19 )
+		return true; // airlift gunner seat
+	keys = getarraykeys( c.no_down_flags );
+	for ( i = 0; i < keys.size; i++ )
+		if ( maps\_coop_levels::safe_flag( keys[ i ] ) )
+			return true;
+	return false;
 }
 
 get_up( reason )
@@ -94,10 +117,14 @@ get_up( reason )
 	if ( !c.down )
 		return;
 	c.down = false;
-	p allowstand( true );
-	p allowcrouch( true );
-	p allowsprint( true );
-	p setstance( "stand" );
+	if ( !isdefined( c.down_soft ) || !c.down_soft )
+	{
+		p allowstand( true );
+		p allowcrouch( true );
+		p allowsprint( true );
+		p setstance( "stand" );
+	}
+	c.down_soft = undefined;
 	p.ignoreme = false;
 	if ( isdefined( c.saved_ignoreme ) )
 		p.ignoreme = c.saved_ignoreme;

@@ -1070,6 +1070,10 @@ def skin_weights(m, J, iters=None):
 
     def nearest_bone(idx):
         Q = P[idx]
+        mean_y = float(Q[:, 1].mean())
+        if mean_y >= J['Neck'][1] - 0.02 * H:
+            head_bones = ('Head', 'Neck')
+            return int(np.argmin([_seg_dist(Q, J[bn], J[CHILD[bn]]).min() if bn in head_bones else 1e9 for bn in BONES]))
         return int(np.argmin([_seg_dist(Q, J[bn], J[CHILD[bn]]).min() for bn in BONES]))
     for g in _groups(loose, m.pairs):
         idx = np.concatenate([members[c] for c in g])
@@ -1100,7 +1104,11 @@ def skin_weights(m, J, iters=None):
                     if int(c2) in pos:
                         C[i, pos[int(c2)]] += n2
         if bn.sum() == 0:
-            w = np.tile(np.eye(nb)[int(np.argmax(W[idx].sum(0)))], (k, 1))
+            mean_y = float(P[idx, 1].mean())
+            if mean_y >= J['Neck'][1] - 0.02 * H:
+                w = np.tile(np.eye(nb)[BONES.index('Head')], (k, 1))
+            else:
+                w = np.tile(np.eye(nb)[int(np.argmax(W[idx].sum(0)))], (k, 1))
         else:
             C = (C + C.T) / 2
             w = np.array([W[members[c]].mean(0) for c in g])

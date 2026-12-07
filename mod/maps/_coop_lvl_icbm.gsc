@@ -56,7 +56,8 @@ main()
 	level thread tower_c4_sync();
 	level thread griggs_sync();
 
-	pull_to_buddy_on_flag( "lift_off", 2000 );
+	// missile launch cinematic (icbm.gsc:1240-1283): held until the squad stands together
+	scene_gate( "lift_off", "buddy", 1200, 20, 4 );
 }
 
 // rescue_sequence (720-743) only threads player_cut_grigs_loose after a LOCAL pass of

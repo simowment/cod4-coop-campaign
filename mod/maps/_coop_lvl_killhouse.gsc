@@ -58,6 +58,13 @@
 
 main()
 {
+	// --- training is per player: a failed course run (timer, jump-off, flashbang, shot civilian) or the
+	// debrief's "try again" only restarts THAT player; the level ends once everyone passed the debrief
+	// (end barrier in _coop_scene, long timeout, no pull: training cannot be skipped by teleport) ---
+	level.coop.fail_local = true;
+	level.coop.end_timeout = 900;
+	level.coop.end_pull_after = undefined;
+
 	// --- shared rifle range: whoever stands at the station drives the pop-up targets for everyone (stock
 	// hooks in killhouse_code.gsc moveTargetDummy / target_down) ---
 	level.coop_target_hook = ::target_hook;
@@ -65,6 +72,7 @@ main()
 	h = level.coop.handlers;
 	h[ "KT" ] = ::ev_target;
 	h[ "KH" ] = ::ev_target_hit;
+	h[ "KO" ] = ::ev_range_owner;
 	level.coop.handlers = h;
 
 	// --- rifle range / sidearm / melee: per-player training progress ---
@@ -150,19 +158,93 @@ local_flag_trigger( flagName )
 
 // ---------------------------------------------------------------------------------------------
 // shared rifle range
-//   The player standing in the rifle stall (rifleTraining_stall) runs their own training exactly like
-//   stock and streams every raise / lower / knock-down of their targets ("KT|<entnum>|<command>").
-//   A player who is NOT at the station mirrors those, and a hit they land is sent back ("KH|<entnum>")
-//   to count for the one training. Their own script's target moves are held while they are away and
-//   replayed the moment they step into the stall, so nobody's training ever waits on the other player.
-//   Both in the stall at once: each runs their own targets (stock behaviour).
+//   One player owns the range at a time: the first to step into the rifle stall (rifleTraining_stall)
+//   claims it ("KO|<slot>", repeated every 2 s; "KO|-1" frees it 3 s after they leave the stall). The owner
+//   runs their own training exactly like stock and streams every raise / lower / knock-down of their targets
+//   ("KT|<entnum>|<command>"). Everyone else mirrors those - also while standing in the stall themselves -
+//   and a hit they land is sent to the owner ("KH|<entnum>") to count there. Their own script's target moves
+//   are held and replayed when they own the range, so the targets always match on every screen and nobody's
+//   training is lost. Two claims at once: the lower slot (the host) keeps it. An owner whose claim stops
+//   arriving for 6 s (left, crashed) frees the range.
 // ---------------------------------------------------------------------------------------------
 
-at_station()
+in_stall()
 {
 	if ( !isdefined( level.coop_stall ) || !isdefined( level.player ) )
 		return true;
 	return level.player istouching( level.coop_stall );
+}
+
+// we drive the targets: we own the range (or nobody does and we stand in the stall)
+at_station()
+{
+	o = level.coop_range_owner;
+	if ( isdefined( o ) && o != level.coop.slot )
+		return false;
+	return in_stall();
+}
+
+// the range owner bookkeeping: claim it when we step into a free stall, keep claiming while there, free it
+// 3 s after we leave; a squadmate's claim expires when it stops arriving
+range_owner_tick()
+{
+	c = level.coop;
+	me = c.slot;
+	now = gettime();
+	o = level.coop_range_owner;
+	if ( isdefined( o ) && o != me && now - level.coop_range_owner_seen > 6000 )
+	{
+		level.coop_range_owner = undefined; // their claim stopped arriving
+		o = undefined;
+	}
+	if ( in_stall() )
+	{
+		level.coop_range_left = undefined;
+		if ( !isdefined( o ) || o == me )
+		{
+			level.coop_range_owner = me;
+			if ( !isdefined( level.coop_range_sent ) || now - level.coop_range_sent > 2000 )
+			{
+				maps\_coop::send( "KO|" + me );
+				level.coop_range_sent = now;
+			}
+		}
+	}
+	else if ( isdefined( o ) && o == me )
+	{
+		if ( !isdefined( level.coop_range_left ) )
+			level.coop_range_left = now;
+		else if ( now - level.coop_range_left > 3000 )
+		{
+			level.coop_range_owner = undefined;
+			level.coop_range_left = undefined;
+			level.coop_range_sent = undefined;
+			maps\_coop::send( "KO|-1" );
+		}
+	}
+}
+
+ev_range_owner( slot, tok )
+{
+	if ( tok.size < 3 )
+		return;
+	who = int( tok[ 2 ] );
+	from = int( slot );
+	o = level.coop_range_owner;
+	if ( who < 0 )
+	{
+		if ( isdefined( o ) && o == from )
+			level.coop_range_owner = undefined;
+		return;
+	}
+	// a claim while we hold it: the lower slot keeps the range
+	if ( isdefined( o ) && o == level.coop.slot && who > o )
+	{
+		maps\_coop::send( "KO|" + o ); // tell them right away
+		return;
+	}
+	level.coop_range_owner = who;
+	level.coop_range_owner_seen = gettime();
 }
 
 range_watch()
@@ -182,6 +264,7 @@ range_watch()
 	for ( ;; )
 	{
 		wait 0.1;
+		range_owner_tick();
 		busy = at_station();
 		if ( busy && !was )
 			replay_held_moves();

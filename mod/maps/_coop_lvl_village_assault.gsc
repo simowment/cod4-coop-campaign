@@ -60,6 +60,7 @@ main()
 	flag_init( "coop_alasad_barn" );
 	flag_init( "coop_alasad_house" );
 	flag_init( "coop_alasad_go" );
+	fast_flag( "coop_alasad_go" ); // the partner joins the interrogation ~1 s after it began, not ~6 s
 
 	local_trigger( "enemy_color_hint_trigger" );
 	local_ambient_triggers();
@@ -156,14 +157,17 @@ pull_into_scene()
 	safe_flag_wait( "coop_alasad_go" );
 	if ( !maps\_coop::in_coop() )
 		return;
-	wait 1.5;
-	for ( tries = 0; tries < 5; tries++ )
+	wait 0.5;
+	// no try cap: a player who was down when the scene started is pulled once revived / respawned
+	// (a fixed 5 tries left him outside the interrogation for good)
+	end = gettime() + 90000;
+	while ( gettime() < end )
 	{
 		if ( isdefined( level.coop_va_scene ) )
 			return; // our own copy is running the scene
 		if ( isdefined( level.coop.down ) && level.coop.down )
 		{
-			wait 3;
+			level waittill_notify_or_timeout( "coop_up", 3 );
 			continue; // downed: let the revive happen first
 		}
 		trig = scene_trigger();

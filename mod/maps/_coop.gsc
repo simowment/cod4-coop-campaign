@@ -19,7 +19,7 @@ preinit()
 {
 	level.coop = spawnstruct();
 	c = level.coop;
-	c.version = "0.2.11";
+	c.version = "0.2.12";
 	c.slot = openfile( "coop" );
 	if ( !isdefined( c.slot ) )
 		c.slot = -1; // no native proxy (or unsupported exe): plain single player
@@ -34,6 +34,13 @@ preinit()
 	c.local_flags = [];
 	c.shared_flags = [];
 	c.cleared_at = [];
+	c.fast_flags = [];     // applied the moment they arrive (scene/timer flags), see ev_flag
+	c.set_only_flags = []; // sets travel, clears never do (escalations each copy recovers from itself)
+	c.gates = [];          // scene gates (maps\_coop_scene)
+	c.end_here = [];       // slots that reached the level end
+	c.end_timeout = 60;    // s the squad waits at the level end for a straggler
+	c.end_pull_after = 20; // s until a straggler is moved to the squadmate who finished (undefined: never)
+	c.no_down_flags = [];  // while one of these is set, going down never touches stances (rigs, turrets, carries)
 	c.handlers = [];
 	c.shots = 0;
 	c.hb = 0;
@@ -62,6 +69,7 @@ preinit()
 	level.coop_save_hook = ::on_tryautosave;
 	level.coop_saved_hook = ::on_autosaved;
 	level.coop_cansave_hook = ::can_save;
+	level.coop_flag_gate_hook = maps\_coop_scene::gate_hook;
 
 	register_handlers();
 	maps\_coop_levels::init_local_flags();
@@ -95,6 +103,7 @@ postinit()
 	maps\_coop_avatar::init();
 	maps\_coop_bot::init();
 	maps\_coop_emote::init();
+	maps\_coop_menu::init();
 	log( "postinit: " + c.trig_count + " triggers, " + c.spawner_count + " spawners" );
 }
 
@@ -158,6 +167,7 @@ net_loop()
 		{
 			drain_stale_events();
 			maps\_coop_emote::on_checkpoint_load();
+			maps\_coop_menu::on_checkpoint_load();
 		}
 		send_pose();
 		for ( i = 0; i < 64; i++ )
@@ -192,10 +202,20 @@ test_teleport()
 	t = strtok( v, " " );
 	if ( t.size < 3 )
 		return;
-	level.player setorigin( ( int( t[ 0 ] ), int( t[ 1 ] ), int( t[ 2 ] ) ) );
+	level.player setorigin( test_ground( ( int( t[ 0 ] ), int( t[ 1 ] ), int( t[ 2 ] ) ) ) );
 	if ( t.size >= 4 )
 		level.player setplayerangles( ( 0, int( t[ 3 ] ), 0 ) );
 	log( "test teleport " + v );
+}
+
+// a test teleport puts an input-less player down on the floor below the spot: left a unit above it, the
+// player never lands (no usercmds in a background test window) and reads as "linked" (hidden puppet)
+test_ground( spot )
+{
+	tr = bullettrace( spot + ( 0, 0, 16 ), spot - ( 0, 0, 200 ), false, level.player );
+	if ( tr[ "fraction" ] < 1 )
+		return tr[ "position" ];
+	return spot;
 }
 
 // test hook: "set coop_test_cmd <killnear|hurt|save|nextmission|fail|emote N|emotewheel ...>" (automated tests only)
@@ -225,7 +245,7 @@ test_command()
 	{
 		s = getent( "rifleTraining_stall", "targetname" );
 		if ( isdefined( s ) )
-			level.player setorigin( s.origin );
+			level.player setorigin( test_ground( s.origin ) );
 		log( "test tpstall " + isdefined( s ) );
 	}
 	else if ( v == "targets" || v == "targetstate" || v == "hittarget" )
@@ -287,6 +307,8 @@ test_command()
 		maps\_coop_emote::test_emote( getsubstr( v, 6, v.size ) );
 	else if ( getsubstr( v, 0, 9 ) == "botemote " )
 		maps\_coop_emote::test_bot_emote( getsubstr( v, 9, v.size ) );
+	else if ( getsubstr( v, 0, 5 ) == "menu " )
+		maps\_coop_menu::test_menu( getsubstr( v, 5, v.size ) );
 	else if ( v == "hurt" )
 		level.player dodamage( level.player.health - 1, level.player.origin );
 	else if ( v == "save" )
@@ -322,7 +344,7 @@ test_command()
 		thread maps\_utility::nextmission();
 	else if ( v == "fail" )
 		thread maps\_utility::missionFailedWrapper();
-	else if ( v == "status" )
+	else if ( v == "status" || v == "where" )
 	{
 		ai = getaiarray( "axis" );
 		ids = 0;
@@ -330,7 +352,87 @@ test_command()
 			if ( isdefined( ai[ i ].coop_id ) )
 				ids++;
 		log( "status axis=" + ai.size + " with_id=" + ids + " health=" + level.player.health + " down=" + level.coop.down );
+		log( "where pos=" + level.player.origin + " linked=" + player_linked() + " hide_count=" + level.coop.hide_count + " end_waiting=" + isdefined( level.coop.end_waiting ) + " timescale=" + getdvar( "timescale" ) );
 	}
+	else if ( getsubstr( v, 0, 10 ) == "flagstate " )
+	{
+		// "flagstate a,b,c" -> one "flagstate name=0|1|undef" line each
+		names = strtok( getsubstr( v, 10, v.size ), "," );
+		for ( i = 0; i < names.size; i++ )
+		{
+			st = "undef";
+			if ( isdefined( level.flag[ names[ i ] ] ) )
+				st = "" + level.flag[ names[ i ] ];
+			log( "flagstate " + names[ i ] + "=" + st );
+		}
+	}
+	else if ( getsubstr( v, 0, 5 ) == "trig " )
+	{
+		// "trig <value> [key]": fire the first matching trigger as our player (the real replication path)
+		a = strtok( getsubstr( v, 5, v.size ), " " );
+		key = "targetname";
+		if ( a.size >= 2 )
+			key = a[ 1 ];
+		ents = getentarray( a[ 0 ], key );
+		fired = false;
+		for ( i = 0; i < ents.size && !fired; i++ )
+		{
+			if ( !isdefined( ents[ i ].classname ) || getsubstr( ents[ i ].classname, 0, 8 ) != "trigger_" )
+				continue;
+			fired = true;
+			if ( isdefined( ents[ i ].realOrigin ) )
+				log( "test trig " + a[ 0 ] + ": trigger is off" );
+			ents[ i ] notify( "trigger", level.player );
+			local_trigger_hit( ents[ i ], ents[ i ] getentnum() );
+			log( "test trig " + a[ 0 ] + " fired (" + ents[ i ].classname + " at " + ents[ i ].origin + ")" );
+		}
+		if ( !fired )
+			log( "test trig " + a[ 0 ] + ": no trigger (" + ents.size + " ents)" );
+	}
+	else if ( getsubstr( v, 0, 7 ) == "tptrig " )
+	{
+		// "tptrig <targetname>": stand at a trigger's origin (the poller then hits it like a real walk-in)
+		e = getent( getsubstr( v, 7, v.size ), "targetname" );
+		if ( isdefined( e ) )
+		{
+			level.player setorigin( test_ground( e.origin ) );
+			log( "test tptrig at " + e.origin );
+		}
+		else
+			log( "test tptrig: not found" );
+	}
+	else if ( v == "killvehicle" )
+	{
+		vs = getentarray( "script_vehicle", "classname" );
+		best = undefined;
+		for ( i = 0; i < vs.size; i++ )
+			if ( isdefined( vs[ i ].script_team ) && vs[ i ].script_team == "axis" && vs[ i ].health > 0 && !isdefined( vs[ i ].coop_dead ) && !isdefined( vs[ i ].coop_test_killed ) && ( !isdefined( best ) || distance( vs[ i ].origin, level.player.origin ) < distance( best.origin, level.player.origin ) ) )
+				best = vs[ i ];
+		if ( isdefined( best ) )
+		{
+			log( "test killvehicle " + coop_str( best.targetname ) + " at " + best.origin );
+			best thread test_kill_vehicle();
+		}
+		else
+			log( "test killvehicle: none (" + vs.size + " vehicles)" );
+	}
+	else if ( v == "gates" )
+		maps\_coop_scene::log_gates();
+	else if ( v == "endstate" )
+		log( "endstate waiting=" + isdefined( level.coop.end_waiting ) + " ok=" + isdefined( level.coop.end_ok ) + " here=" + level.coop.end_here.size + " nextmission=" + isdefined( level.nextmission ) );
+}
+
+// a vehicle killed "by our player": damage first; SP vehicle deaths are script notifies
+// (_vehicle friendlyfire_shield), so if a shield / javelin-only filter refunded it, notify the death
+test_kill_vehicle()
+{
+	self endon( "death" );
+	self.coop_test_killed = true;
+	self maps\_vehicle::godoff();
+	self dodamage( self.health * 3 + 20000, self.origin, level.player );
+	wait 0.3;
+	log( "test killvehicle: damage refunded, notifying death" );
+	self notify( "death", level.player );
 }
 
 coop_str( v )
@@ -435,9 +537,12 @@ update_linked()
 		c.link_score = min( c.link_score + 1, 10 );
 	else
 		c.link_score = max( c.link_score - 1, 0 );
+	was = isdefined( c.linked ) && c.linked;
 	c.linked = c.link_score >= 4;
 	if ( getdvar( "coop_test_nolink" ) == "1" )
 		c.linked = false; // tests: a teleported, input-less player never lands
+	if ( was != c.linked && getdvar( "coop_debug" ) == "1" )
+		log( "linked " + c.linked + " at " + o + " vel " + vel + " moved " + moved + " onground " + ( p isonground() ) );
 }
 
 player_linked()
@@ -490,6 +595,9 @@ register_handlers()
 	h[ "V" ] = maps\_coop_player::ev_revive;
 	h[ "Y" ] = ::ev_teleport_to;
 	h[ "Q" ] = maps\_coop_levels::ev_scene;
+	h[ "CS" ] = maps\_coop_scene::ev_gate;
+	h[ "EB" ] = maps\_coop_scene::ev_end_here;
+	h[ "VK" ] = maps\_coop_levels::ev_vehicle_kill;
 	h[ "EM" ] = maps\_coop_emote::ev_emote;
 	level.coop.handlers = h;
 }
@@ -603,6 +711,8 @@ on_flag( msg, value )
 		return;
 	if ( !value && !c.ishost )
 		return;
+	if ( !value && isdefined( c.set_only_flags[ msg ] ) )
+		return;
 	if ( !value )
 		c.cleared_at[ msg ] = gettime();
 	v = "0";
@@ -622,6 +732,14 @@ ev_flag( slot, tok )
 	// receiving world got there runs its scenes on missing data (cargoship heroes_ready -> runtime error).
 	// Hold remote flags; apply only if the local world has not set it by itself in the meantime, and
 	// never during the opening seconds of a level, while every world is still initializing.
+	// Fast flags (scene starts, "stop the timer" flags) are known to be safe and go in right away.
+	if ( isdefined( c.fast_flags[ tok[ 2 ] ] ) && gettime() >= 15000 )
+	{
+		if ( getdvar( "coop_debug" ) == "1" )
+			log( "fast flag " + tok[ 2 ] + " " + tok[ 3 ] );
+		apply_flag( tok[ 2 ], tok[ 3 ] == "1" );
+		return;
+	}
 	c.pending_flags[ tok[ 2 ] ] = tok[ 3 ] == "1";
 	c.pending_flag_time[ tok[ 2 ] ] = gettime() + 4000;
 }
@@ -783,6 +901,12 @@ ev_trigger( slot, tok )
 	if ( isdefined( c.trig_last[ n ] ) && now - c.trig_last[ n ] < 1000 )
 		return; // we hit it ourselves a moment ago
 	c.trig_last[ n ] = now;
+	if ( c.down && isdefined( t.coop_links_player ) )
+	{
+		// this trigger lerps / links the player onto a rig: a downed (stance-locked) player on a rig is
+		// the fatal "All stances disallowed for linked player" -> stand up first
+		maps\_coop_player::get_up( "scene trigger" );
+	}
 	t notify( "trigger", level.player );
 	if ( isdefined( t ) && t.classname == "trigger_once" )
 	{
@@ -893,7 +1017,7 @@ can_save()
 	c = level.coop;
 	if ( !c.active )
 		return true;
-	if ( c.down || maps\_coop_emote::busy() )
+	if ( c.down || maps\_coop_emote::busy() || isdefined( c.end_waiting ) )
 		return false;
 	for ( i = 0; i < c.max; i++ )
 		if ( c.downed[ i ] && slot_connected( i ) )
@@ -911,7 +1035,7 @@ ev_save( slot, tok )
 client_save( filename )
 {
 	c = level.coop;
-	if ( c.down || !isalive( level.player ) || level.missionfailed || isdefined( level.nextmission ) )
+	if ( c.down || !isalive( level.player ) || level.missionfailed || isdefined( level.nextmission ) || isdefined( c.end_waiting ) )
 		return;
 	if ( flag( "game_saving" ) || !flag( "can_save" ) )
 		return;
@@ -952,6 +1076,14 @@ on_missionfailed()
 		return true; // the mission is already won
 	if ( isdefined( c.fail_from_net ) || level.missionfailed )
 		return false;
+	// a level module can turn a fail into something else (a squadmate already won it, a stale timer)
+	if ( isdefined( level.coop_fail_filter ) && [[ level.coop_fail_filter ]]() )
+	{
+		log( "mission fail suppressed by the level module" );
+		return true;
+	}
+	if ( isdefined( c.fail_local ) )
+		return false; // per-player failure (killhouse course): only this player retries
 	c.fail_sent = true;
 	send( "X|" + sanitize( getdvar( "ui_deadquote" ) ) );
 	return false;
@@ -973,12 +1105,13 @@ watch_death()
 {
 	level.player waittill( "death" );
 	c = level.coop;
-	if ( c.active && !isdefined( c.fail_from_net ) && !isdefined( c.fail_sent ) )
+	if ( c.active && !isdefined( c.fail_from_net ) && !isdefined( c.fail_sent ) && !isdefined( c.fail_local ) )
 		send( "X|" + sanitize( getdvar( "ui_deadquote" ) ) );
 }
 
 // ---------------------------------------------------------------------------------------------
-// level end: the host ends the level; clients that got there first wait for it
+// level end: whoever gets there first waits for the squad (maps\_coop_scene end barrier); the host
+// ends the level for everyone once all are there, or after level.coop.end_timeout seconds
 // ---------------------------------------------------------------------------------------------
 
 on_nextmission()
@@ -986,23 +1119,10 @@ on_nextmission()
 	c = level.coop;
 	if ( !c.active || players() < 2 )
 		return false;
-	if ( c.ishost )
-	{
-		if ( !isdefined( c.end_sent ) )
-		{
-			c.end_sent = true;
-			send( "E|" + level.script );
-		}
-		return false;
-	}
 	if ( isdefined( c.end_ok ) )
 		return false;
 	if ( !isdefined( c.end_waiting ) )
-	{
-		c.end_waiting = true;
-		level.player enableinvulnerability();
-		iprintlnbold( "Waiting for the host to finish the mission..." );
-	}
+		maps\_coop_scene::end_begin();
 	return true;
 }
 

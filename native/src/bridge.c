@@ -14,19 +14,29 @@
 #include "net.h"
 #include "devmode.h"
 #include "ncam.h"
+#include "audio.h"
 
 int g_forceUnpause = 1;
 static int g_as = -1; /* openfile("coop","as",slot): the next fprintln/fprintfields speaks for that bot slot */
 
-/* ---- emote key binding, kept out of the player's config ----
-   The emote key is bound with a normal "bind" (so the engine's own key handling runs it), but the
+/* ---- session-only key bindings, kept out of the player's config ----
+   Each key is bound with a normal "bind" (so the engine's own key handling runs it), but the
    config writer never sees it: around Key_WriteBindings the key's binding is swapped for whatever it
-   was bound to before we took it. Changing coop_emote_key (or "none") gives the old key back. */
-static int g_ek = -1;          /* keynum we bound, -1 none */
-static char g_ek_name[16];     /* its name as given to "bind" */
-static char g_ek_prev[256];    /* its binding before we took it ("" = unbound) */
-static char *g_ek_saved;
-static int g_ek_swapped;
+   was bound to before we took it. Changing the dvar (or "none") gives the old key back. */
+typedef struct {
+	const char *cmd;        /* "+coop_emote" or "+coop_menu" */
+	const char *label;      /* log label */
+	int key;                /* keynum we bound, -1 none */
+	char name[16];          /* its name as given to "bind" */
+	char prev[256];         /* its binding before we took it ("" = unbound) */
+	char *saved;
+	int swapped;
+} SessionBind;
+
+static SessionBind g_binds[2] = {
+	{ "+coop_emote", "emote", -1, "", "", 0, 0 },
+	{ "+coop_menu",  "menu",  -1, "", "", 0, 0 },
+};
 
 static int key_from_name(const char *name)
 {
@@ -46,31 +56,33 @@ static void quote_free(char *d, const char *s, int cap)
 	d[n] = 0;
 }
 
-static int emote_bind(const char *name)
+static int session_bind(int idx, const char *name)
 {
+	SessionBind *sb = &g_binds[idx];
 	char c[340], prev[256];
 	int k = -1;
 	if (name[0] && stricmp_(name, "none")) k = key_from_name(name);
-	if (g_ek >= 0 && g_ek != k) {
+	if (sb->key >= 0 && sb->key != k) {
 		/* give the old key back what it had */
-		quote_free(prev, g_ek_prev, sizeof prev);
-		if (prev[0]) fmt(c, sizeof c, "bind %s \"%s\"\n", g_ek_name, prev);
-		else fmt(c, sizeof c, "unbind %s\n", g_ek_name);
+		quote_free(prev, sb->prev, sizeof prev);
+		if (prev[0]) fmt(c, sizeof c, "bind %s \"%s\"\n", sb->name, prev);
+		else fmt(c, sizeof c, "unbind %s\n", sb->name);
 		cbuf_add_text(c);
-		logf("emote key: %s back to '%s'", g_ek_name, prev);
-		g_ek = -1;
+		logf("%s key: %s back to '%s'", sb->label, sb->name, prev);
+		sb->key = -1;
 	}
 	if (k < 0) return 0;
-	if (g_ek != k) {
+	if (sb->key != k) {
 		const char *b = *key_binding_slot(k);
-		g_ek_prev[0] = 0;
-		/* "+coop_emote" or the old draft's menu bind left in a config are ours, not the player's */
-		if (b && stricmp_(b, "+coop_emote") && strncmp(b, "openscriptmenu emote_menu", 25)) strlcpy_(g_ek_prev, b, sizeof g_ek_prev);
-		strlcpy_(g_ek_name, name, sizeof g_ek_name);
-		g_ek = k;
-		logf("emote key: %s (was '%s')", g_ek_name, g_ek_prev);
+		sb->prev[0] = 0;
+		/* our own session commands or old draft binds left in a config are ours, not the player's */
+		if (b && stricmp_(b, "+coop_emote") && stricmp_(b, "+coop_menu") && strncmp(b, "openscriptmenu emote_menu", 25))
+			strlcpy_(sb->prev, b, sizeof sb->prev);
+		strlcpy_(sb->name, name, sizeof sb->name);
+		sb->key = k;
+		logf("%s key: %s (was '%s')", sb->label, sb->name, sb->prev);
 	}
-	fmt(c, sizeof c, "bind %s +coop_emote\n", g_ek_name);
+	fmt(c, sizeof c, "bind %s %s\n", sb->name, sb->cmd);
 	cbuf_add_text(c);
 	return 1;
 }
@@ -80,18 +92,24 @@ void emote_bind_hide(void) __asm__("coop_emote_bind_hide");
 void emote_bind_show(void) __asm__("coop_emote_bind_show");
 void emote_bind_hide(void)
 {
-	if (g_ek < 0 || g_ek_swapped) return;
-	char **slot = key_binding_slot(g_ek);
-	if (!*slot || stricmp_(*slot, "+coop_emote")) return;
-	g_ek_saved = *slot;
-	*slot = g_ek_prev; /* "" is skipped by the writer */
-	g_ek_swapped = 1;
+	for (int i = 0; i < 2; i++) {
+		SessionBind *sb = &g_binds[i];
+		if (sb->key < 0 || sb->swapped) continue;
+		char **slot = key_binding_slot(sb->key);
+		if (!*slot || stricmp_(*slot, sb->cmd)) continue;
+		sb->saved = *slot;
+		*slot = sb->prev; /* "" is skipped by the writer */
+		sb->swapped = 1;
+	}
 }
 void emote_bind_show(void)
 {
-	if (!g_ek_swapped) return;
-	*key_binding_slot(g_ek) = g_ek_saved;
-	g_ek_swapped = 0;
+	for (int i = 0; i < 2; i++) {
+		SessionBind *sb = &g_binds[i];
+		if (!sb->swapped) continue;
+		*key_binding_slot(sb->key) = sb->saved;
+		sb->swapped = 0;
+	}
 }
 
 /* usercall eax = localClientNum, [esp+4] = buffer; keep both for the real one */
@@ -140,6 +158,7 @@ static void bi_openfile(void)
 	if (!cmd[0]) { scr_add_int(net_local_slot()); return; }
 	if (!strcmp(cmd, "level")) {
 		char start[64];
+		audio_stop();
 		strlcpy_(start, scr_type(3) == VT_STRING ? scr_str(3) : "", sizeof start);
 		net_set_map(arg, start, scr_nparams() >= 5 ? scr_int(4) : -1); scr_add_int(net_local_slot()); return;
 	}
@@ -180,8 +199,12 @@ static void bi_openfile(void)
 		}
 		scr_add_int(held); return;
 	}
-	/* openfile("coop","bindemote",key|"none"): bind key to "+coop_emote" for this session only */
-	if (!strcmp(cmd, "bindemote")) { scr_add_int(emote_bind(arg)); return; }
+	/* openfile("coop","bindemote"|"bindmenu",key|"none"): session-only key binds */
+	if (!strcmp(cmd, "bindemote")) { scr_add_int(session_bind(0, arg)); return; }
+	if (!strcmp(cmd, "bindmenu")) { scr_add_int(session_bind(1, arg)); return; }
+	/* openfile("coop","music_play",relpath) / openfile("coop","music_stop"): unlimited emote music */
+	if (!strcmp(cmd, "music_play")) { scr_add_int(audio_play(arg)); return; }
+	if (!strcmp(cmd, "music_stop")) { audio_stop(); scr_add_int(1); return; }
 	/* openfile("coop","emotecam", pivot, arm, ignoreEntnum [, minz]): per-frame orbit camera around pivot, on or
 	   refreshed (call every 0.05 s, it turns itself off without refreshes). openfile("coop","emotecam") = off.
 	   Returns 1 when the native camera runs it, 0 when the hook is not installed (use the script camera) */

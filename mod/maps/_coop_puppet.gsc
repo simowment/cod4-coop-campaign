@@ -151,7 +151,7 @@ update_all()
 		if ( real_bot || maps\_coop_avatar::active( slot ) || !openfile( "coop", "connected", slot ) || fgetarg( slot, 10 ) > 3000 )
 		{
 			if ( isdefined( c.puppets[ slot ] ) )
-				c.puppets[ slot ] hide_puppet();
+				c.puppets[ slot ] hide_puppet( "avatar/offline" );
 			continue;
 		}
 		p = c.puppets[ slot ];
@@ -228,7 +228,10 @@ update_puppet( slot )
 	hidden = ( flags & 32 ) != 0 || maps\_coop_levels::hide_puppets();
 	if ( hidden )
 	{
-		self hide_puppet();
+		why = "level hide_count " + c.hide_count;
+		if ( ( flags & 32 ) != 0 )
+			why = "remote linked/hidden flag";
+		self hide_puppet( why );
 		self.origin = pos;
 		self.coop_lastpos = pos;
 		self.coop_shots_skip = true;
@@ -238,6 +241,7 @@ update_puppet( slot )
 	{
 		self show();
 		self.coop_hidden = false;
+		log_vis( "puppet", slot, "shown", "" );
 	}
 
 	delta = pos - self.coop_lastpos;
@@ -283,9 +287,10 @@ update_puppet( slot )
 	}
 	// emote (EM events, _coop_emote.gsc): hold the emote anim while the player stands still; walking off,
 	// going down or the time running out (a lost stop event, a late joiner) blends back into the gait
+	// (coop_emote_until -1: an endless emote, held until the stop event or the player walks off)
 	if ( isdefined( self.coop_emote_until ) )
 	{
-		if ( gettime() < self.coop_emote_until && dist <= 10 && ( flags & 16 ) == 0 )
+		if ( ( self.coop_emote_until < 0 || gettime() < self.coop_emote_until ) && dist <= 10 && ( flags & 16 ) == 0 )
 		{
 			self set_puppet_anim_move_only();
 			self replay_shots( slot, flags, pos, pitch, yaw );
@@ -430,12 +435,23 @@ clamp_f( v, lo, hi )
 	return v;
 }
 
-hide_puppet()
+hide_puppet( why )
 {
 	if ( self.coop_hidden )
 		return;
 	self hide();
 	self.coop_hidden = true;
+	if ( !isdefined( why ) )
+		why = "";
+	log_vis( "puppet", self.coop_slot, "hidden", why );
+}
+
+// visibility transitions of a squadmate's body (tests: "vis puppet 1 hidden (why) at <pos>")
+log_vis( kind, slot, st, why )
+{
+	if ( getdvar( "coop_debug" ) != "1" )
+		return;
+	maps\_coop::log( "vis " + kind + " " + slot + " " + st + " (" + why + ") at " + self.origin );
 }
 
 remove( slot )
@@ -727,6 +743,36 @@ announce_skin()
 		maps\_coop::send( "Z|" + c.my_skin );
 	else
 		maps\_coop::send( "Z|-" );
+}
+
+set_my_skin( name )
+{
+	c = level.coop;
+	c.my_skin = valid_skin( name );
+	setdvar( "coop_myskin", c.my_skin );
+	announce_skin();
+	maps\_coop::log( "skin: switched my_skin to '" + c.my_skin + "'" );
+}
+
+set_bot_skin( name )
+{
+	c = level.coop;
+	c.bot_skin = valid_skin( name );
+	setdvar( "coop_botskin", c.bot_skin );
+	for ( s = 0; s < c.max; s++ )
+	{
+		if ( !openfile( "coop", "isbot", s ) )
+			continue;
+		c.skins[ s ] = c.bot_skin;
+		if ( openfile( "coop", "as", s ) )
+		{
+			if ( c.bot_skin != "" )
+				maps\_coop::send( "Z|" + c.bot_skin );
+			else
+				maps\_coop::send( "Z|-" );
+		}
+	}
+	maps\_coop::log( "skin: switched bot_skin to '" + c.bot_skin + "'" );
 }
 
 // during a one-off anim (melee): keep gliding to the network pose without touching the anims

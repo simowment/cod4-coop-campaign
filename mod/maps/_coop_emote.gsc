@@ -40,13 +40,15 @@ init()
 	add_emote( "Dance",       1.7,  11000,   "cheat_chaplin_music",         %casual_stand_v2_twitch_shift, %patrolstand_twitch, %casual_stand_v2_twitch_talk, %patrolstand_look );
 	add_emote( "Take a Knee", 1.0,  8000,    undefined,                     %casual_crouch_idle );
 	add_emote( "Play Dead",   1.0,  7000,    undefined,                     %death_stand_dropinplace );
-	// custom emotes of the pack (ids 8+), shown on the wheel's last slices: custom 1 on slice 8, 2 on 7...
-	maps\_coop_emotes::add_all();
 	c.wheel_ids = [];
+	c.custom_ids = [];
+	c.wheel_page = 0;
+	// custom emotes of the pack (shown first on pages 1..N; stock 8 emotes follow on the last page)
+	maps\_coop_emotes::add_all();
+	for ( i = 0; i < c.custom_ids.size; i++ )
+		c.wheel_ids[ c.wheel_ids.size ] = c.custom_ids[ i ];
 	for ( i = 0; i < 8; i++ )
-		c.wheel_ids[ i ] = i;
-	for ( k = 0; k < 4 && 8 + k < c.emotes.size; k++ )
-		c.wheel_ids[ 7 - k ] = 8 + k;
+		c.wheel_ids[ c.wheel_ids.size ] = i;
 	c.emote = undefined; // struct while the local player is emoting
 	c.wheel = undefined; // struct while the wheel is open
 	c.emote_seq = 0;
@@ -89,12 +91,49 @@ add_emote( name, rate, hold, snd, a0, a1, a2, a3 )
 }
 
 // a custom emote from the pack (maps\_coop_emotes, generated): one xanim on a free generic_human node,
-// looping by itself for hold ms, with its own song (a "_music" alias: local only, stopped with the emote).
-// Played without the gun in hand.
-add_custom( name, hold, snd, a0 )
+// looping by itself for hold ms (0: until cancelled), with its own song (a "_music" alias: local only,
+// stopped with the emote; song_ms: its length, it starts again when it ends). Played without the gun in hand.
+add_custom( name, hold, snd, a0, slot_idx, song_ms )
 {
 	add_emote( name, 1.0, hold, snd, a0 );
-	level.coop.emotes[ level.coop.emotes.size - 1 ].nogun = true;
+	idx = level.coop.emotes.size - 1;
+	e = level.coop.emotes[ idx ];
+	e.nogun = true;
+	if ( hold <= 0 )
+	{
+		e.endless = true;
+		e.dur_ms = 0; // "EM|id|0": until the stop event
+	}
+	if ( isdefined( song_ms ) && song_ms > 0 )
+		e.song_ms = song_ms;
+	level.coop.custom_ids[ level.coop.custom_ids.size ] = idx;
+}
+
+wheel_pages()
+{
+	n = level.coop.wheel_ids.size;
+	if ( n <= 8 )
+		return 1;
+	return int( ( n + 7 ) / 8 );
+}
+
+wheel_emote_id( slice )
+{
+	c = level.coop;
+	idx = c.wheel_page * 8 + slice;
+	if ( idx >= 0 && idx < c.wheel_ids.size )
+		return c.wheel_ids[ idx ];
+	return -1;
+}
+
+play_by_index( idx )
+{
+	c = level.coop;
+	if ( !isdefined( idx ) || idx < 0 || idx >= c.emotes.size )
+		return;
+	if ( isdefined( c.wheel ) )
+		close_wheel( -1 );
+	play_emote( idx, level.player getplayerangles() );
 }
 
 // key names only: letters, digits, F-keys, MOUSE4... (the dvar ends up in a console command)
@@ -139,6 +178,8 @@ can_emote()
 		return false;
 	if ( openfile( "coop", "barrier" ) )
 		return false;
+	if ( maps\_coop_menu::busy() )
+		return false;
 	if ( !isdefined( c.emote ) && maps\_coop::player_linked() )
 		return false; // on a rig, in a vehicle, in a scripted camera: leave the level's control alone
 	return true;
@@ -171,6 +212,8 @@ open_wheel( mode )
 	p thread wait_key_up( w );
 	fire_armed = !( p attackbuttonpressed() );
 	ads_armed = !( p adsbuttonpressed() );
+	lt_armed = !( p buttonpressed( "LEFTARROW" ) );
+	rt_armed = !( p buttonpressed( "RIGHTARROW" ) );
 	up_polls = 0;
 	for ( ;; )
 	{
@@ -181,6 +224,31 @@ open_wheel( mode )
 		{
 			close_wheel( -1 );
 			return;
+		}
+		if ( wheel_pages() > 1 )
+		{
+			if ( p buttonpressed( "LEFTARROW" ) )
+			{
+				if ( lt_armed )
+				{
+					lt_armed = false;
+					c.wheel_page = ( c.wheel_page - 1 + wheel_pages() ) % wheel_pages();
+					maps\_coop_emote_hud::refresh_page();
+				}
+			}
+			else
+				lt_armed = true;
+			if ( p buttonpressed( "RIGHTARROW" ) )
+			{
+				if ( rt_armed )
+				{
+					rt_armed = false;
+					c.wheel_page = ( c.wheel_page + 1 ) % wheel_pages();
+					maps\_coop_emote_hud::refresh_page();
+				}
+			}
+			else
+				rt_armed = true;
 		}
 		update_cursor( w );
 		maps\_coop_emote_hud::update( w );
@@ -285,14 +353,18 @@ close_wheel( sel )
 	maps\_coop_emote_hud::hide();
 	if ( getdvar( "coop_debug" ) == "1" )
 		maps\_coop::log( "emote wheel close, pick " + sel + " key up " + isdefined( w.released ) );
-	if ( isdefined( sel ) && sel >= 0 && sel < 8 && isdefined( c.emotes[ c.wheel_ids[ sel ] ] ) )
-		play_emote( c.wheel_ids[ sel ], w.open_angles );
-	else
+	if ( isdefined( sel ) && sel >= 0 && sel < 8 )
 	{
-		if ( can_emote() )
-			level.player setplayerangles( w.open_angles ); // undo the cursor's view turn
-		weapons_on();
+		eid = wheel_emote_id( sel );
+		if ( eid >= 0 && isdefined( c.emotes[ eid ] ) )
+		{
+			play_emote( eid, w.open_angles );
+			return;
+		}
 	}
+	if ( can_emote() )
+		level.player setplayerangles( w.open_angles ); // undo the cursor's view turn
+	weapons_on();
 }
 
 // disable weapons only if we are the ones doing it (a level that already lowered them keeps them down)
@@ -366,7 +438,8 @@ play_emote( id, angles )
 	if ( isdefined( prev_origin ) )
 		st.origin = prev_origin;
 	st.angles = ( angles[ 0 ], angles[ 1 ], 0 );
-	st.end = gettime() + e.dur_ms;
+	if ( !isdefined( e.endless ) )
+		st.end = gettime() + e.dur_ms;
 	weapon = p getcurrentweapon();
 	if ( isdefined( c.emote_wpn ) )
 		weapon = c.emote_wpn;
@@ -381,7 +454,7 @@ play_emote( id, angles )
 		st.cam = start_camera( st );
 	}
 	maps\_coop::send( "EM|" + id + "|" + e.dur_ms );
-	thread bots_join( id, e.dur_ms );
+	thread bots_join( id, e.dur_ms, st );
 	p thread watch_cancel( st );
 	p thread watch_damage( st );
 	maps\_coop::log( "emote start " + e.name + " (" + e.dur_ms + " ms) avatar " + isdefined( st.avatar ) );
@@ -639,13 +712,36 @@ set_hud_dvar( name, val )
 		setsaveddvar( name, val );
 }
 
-// the song of a local emote. Right after a musicstop the engine refuses a new musicplay ("Unable to play
-// music alias"), even with no fade, so a replacing emote starts its song a moment later.
-start_music( alias )
+// the song of an emote, on the local avatar or on a squadmate's puppet (self). There is one music channel:
+// c.music_owner is whose song plays; our own emote always takes it, a squadmate's only when it is free.
+// Right after a musicstop the engine refuses a new musicplay ("Unable to play music alias"), even with no
+// fade, so a replacing emote starts its song a moment later.
+start_music( alias, song_ms )
 {
 	self endon( "death" );
 	self endon( "coop_emote_end" );
+	self endon( "coop_music_lost" );
 	c = level.coop;
+	// our own emote takes the channel from a squadmate's song
+	if ( isdefined( c.music_owner ) && c.music_owner != self )
+	{
+		music_log( "taken from " + music_who( c.music_owner ) + " by " + music_who( self ) );
+		c.music_owner notify( "coop_music_lost" );
+	}
+	c.music_owner = self;
+	if ( is_native_music( alias ) )
+	{
+		path = getsubstr( alias, 5, alias.size );
+		if ( openfile( "coop", "music_play", path ) == 1 )
+		{
+			c.emote_music = true;
+			c.emote_music_native = true;
+			music_log( "play native " + path + " from " + music_who( self ) );
+		}
+		else
+			music_log( "native play failed: " + path );
+		return; // MCI loops natively until stopped
+	}
 	if ( isdefined( c.music_free_at ) && gettime() < c.music_free_at )
 	{
 		t = ( c.music_free_at - gettime() ) / 1000;
@@ -653,9 +749,21 @@ start_music( alias )
 	}
 	musicplay( alias );
 	c.emote_music = true;
+	c.emote_music_native = undefined;
+	music_log( "play " + alias + " from " + music_who( self ) );
+	if ( !isdefined( song_ms ) )
+		return;
+	// the song plays once: start it again each time it ends, for as long as the emote runs
+	for ( ;; )
+	{
+		wait song_ms / 1000;
+		musicstop( 0 );
+		wait 0.15; // a musicplay right after a musicstop is refused
+		musicplay( alias );
+	}
 }
 
-// on the avatar (local) or a puppet (remote): play the emote's anims in turn for dur ms
+// on the avatar (local) or a puppet (remote): play the emote's anims in turn for dur ms (0: until stopped)
 play_sequence( e, dur, is_local )
 {
 	self endon( "death" );
@@ -666,10 +774,14 @@ play_sequence( e, dur, is_local )
 		if ( !is_music( e.snd ) )
 			self playsound( e.snd );
 		else if ( isdefined( is_local ) )
-			self thread start_music( e.snd );
+			self thread start_music( e.snd, e.song_ms );
+		else if ( remote_music_ok( self ) )
+			self thread start_music( e.snd, e.song_ms ); // a squadmate dancing nearby: we hear their song too
+		else
+			music_log( "not heard from " + music_who( self ) + " (channel busy " + isdefined( level.coop.music_owner ) + ", dist " + int( distance( self.origin, level.player.origin ) ) + ")" );
 	}
 	t_end = gettime() + dur;
-	for ( i = 0; gettime() < t_end; i++ )
+	for ( i = 0; dur <= 0 || gettime() < t_end; i++ )
 	{
 		a = e.anims[ i % e.anims.size ];
 		self setanimknoball( a, %body, 1, 0.2, e.rate );
@@ -713,7 +825,7 @@ watch_cancel( st )
 			reason = "down";
 		else if ( level.missionfailed || isdefined( level.nextmission ) || isdefined( c.end_waiting ) )
 			reason = "level end";
-		else if ( gettime() >= st.end )
+		else if ( isdefined( st.end ) && gettime() >= st.end )
 			reason = "done";
 		else
 		{
@@ -787,10 +899,16 @@ stop_emote( reason )
 	{
 		st.avatar notify( "coop_emote_end" );
 		st.avatar stopsounds();
-		if ( isdefined( level.coop.emote_music ) )
+		if ( isdefined( level.coop.emote_music ) && isdefined( level.coop.music_owner ) && level.coop.music_owner == st.avatar )
 		{
-			// a replacing emote starts its own song: cut this one at once instead of fading it
-			if ( reason == "replaced" )
+			level.coop.music_owner = undefined;
+			music_log( "stop: own emote ended (" + reason + ")" );
+			if ( isdefined( level.coop.emote_music_native ) )
+			{
+				openfile( "coop", "music_stop" );
+				level.coop.emote_music_native = undefined;
+			}
+			else if ( reason == "replaced" )
 			{
 				musicstop( 0 );
 				level.coop.music_free_at = gettime() + 100;
@@ -806,6 +924,9 @@ stop_emote( reason )
 	}
 	weapons_on();
 	maps\_coop::send( "EM|-1" );
+	if ( isdefined( st.bots ) )
+		for ( i = 0; i < st.bots.size; i++ )
+			maps\_coop_bot::bot_send( st.bots[ i ], "EM|-1" );
 	maps\_coop::log( "emote stop (" + reason + ")" );
 }
 
@@ -814,6 +935,8 @@ stop_emote( reason )
 on_checkpoint_load()
 {
 	c = level.coop;
+	openfile( "coop", "music_stop" );
+	c.emote_music_native = undefined;
 	if ( isdefined( c.wheel ) )
 		close_wheel( -1 );
 	if ( isdefined( c.emote ) )
@@ -822,22 +945,27 @@ on_checkpoint_load()
 		maps\_coop::send( "EM|-1" );
 }
 
-// the host's bots sometimes join in (they play it on their puppet; a moving bot stops at once)
-bots_join( id, dur )
+// the host's bots sometimes join in (they play it on their puppet; a moving bot stops at once). They stop
+// with the host's emote (an endless one would otherwise go on until the bot moves).
+bots_join( id, dur, st )
 {
 	c = level.coop;
 	if ( !c.ishost )
 		return;
+	st.bots = [];
 	for ( s = 0; s < c.max; s++ )
 		if ( s != c.slot && maps\_coop_bot::is_bot( s ) && randomint( 100 ) < 60 )
-			thread bot_emote_later( s, id, dur );
+			thread bot_emote_later( s, id, dur, st );
 }
 
-bot_emote_later( s, id, dur )
+bot_emote_later( s, id, dur, st )
 {
 	wait 0.4 + randomfloat( 1.2 );
-	if ( isdefined( level.coop.emote ) )
+	if ( isdefined( level.coop.emote ) && level.coop.emote == st )
+	{
+		st.bots[ st.bots.size ] = s;
 		maps\_coop_bot::bot_send( s, "EM|" + id + "|" + dur );
+	}
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -859,8 +987,14 @@ ev_emote( slot, tok )
 	}
 	e = level.coop.emotes[ id ];
 	dur = e.dur_ms;
-	if ( tok.size >= 4 && int( tok[ 3 ] ) > 0 && int( tok[ 3 ] ) <= 30000 )
-		dur = int( tok[ 3 ] );
+	if ( tok.size >= 4 )
+	{
+		t = int( tok[ 3 ] );
+		if ( t > 0 && t <= 30000 )
+			dur = t;
+		else if ( t == 0 && isdefined( e.endless ) )
+			dur = 0; // until "EM|-1" (or the player walks off)
+	}
 	p puppet_emote_start( id, dur );
 }
 
@@ -868,7 +1002,9 @@ puppet_emote_start( id, dur )
 {
 	e = level.coop.emotes[ id ];
 	self puppet_emote_stop();
-	self.coop_emote_until = gettime() + dur;
+	self.coop_emote_until = -1; // endless
+	if ( dur > 0 )
+		self.coop_emote_until = gettime() + dur;
 	if ( isdefined( e.snd ) && !is_music( e.snd ) )
 		self.coop_emote_snd = true;
 	if ( isdefined( e.nogun ) )
@@ -889,7 +1025,51 @@ puppet_emote_stop()
 		self stopsounds();
 		self.coop_emote_snd = undefined;
 	}
+	// their song was the one playing here: it ends with their emote
+	c = level.coop;
+	if ( isdefined( c.music_owner ) && c.music_owner == self )
+	{
+		music_log( "stop: " + music_who( self ) + " emote ended" );
+		c.music_owner = undefined;
+		c.emote_music = undefined;
+		if ( isdefined( c.emote_music_native ) )
+		{
+			openfile( "coop", "music_stop" );
+			c.emote_music_native = undefined;
+		}
+		else
+		{
+			musicstop( 0.5 );
+			c.music_free_at = gettime() + 550;
+		}
+	}
 	self.coop_anim = "";
+}
+
+// tests: "music ..." lines in the coop_native log (coop_debug)
+music_log( msg )
+{
+	if ( getdvar( "coop_debug" ) == "1" )
+		maps\_coop::log( "music " + msg );
+}
+
+music_who( e )
+{
+	if ( isdefined( e.coop_slot ) )
+		return "puppet " + e.coop_slot;
+	if ( isdefined( e.coop_avatar ) )
+		return "avatar " + e.coop_avatar;
+	return "local";
+}
+
+// a squadmate's song is heard when the channel is free (no song of ours, none of another squadmate's) and they
+// dance within earshot (music is not positional, so distance decides who hears it)
+remote_music_ok( puppet )
+{
+	c = level.coop;
+	if ( isdefined( c.music_owner ) )
+		return false;
+	return distance( puppet.origin, level.player.origin ) < 1500;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -929,7 +1109,7 @@ test_emote( arg )
 					spot = best.origin + vectorscale( anglestoforward( ( 0, k * 45, 0 ) ), 170 );
 					if ( bullettracepassed( best.origin + ( 0, 0, 50 ), spot + ( 0, 0, 50 ), false, best ) )
 					{
-						level.player setorigin( spot );
+						level.player setorigin( maps\_coop::test_ground( spot ) );
 						break;
 					}
 				}
@@ -1010,8 +1190,15 @@ test_bot_emote( arg )
 	maps\_coop::log( "test bot emote slot " + s + " id " + id + " puppet " + isdefined( pp ) );
 }
 
+is_native_music( alias )
+{
+	return isdefined( alias ) && alias.size > 5 && getsubstr( alias, 0, 5 ) == "file:";
+}
+
 is_music( alias )
 {
+	if ( is_native_music( alias ) )
+		return true;
 	n = alias.size;
 	return n > 6 && getsubstr( alias, n - 6, n ) == "_music";
 }

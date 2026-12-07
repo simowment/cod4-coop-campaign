@@ -57,6 +57,7 @@ main()
 	shared_flag( "player_near_launchtube_06" );
 
 	local_touching_triggers();
+	links_trigger( "trig_rappel" ); // the replayed rope use lerps a downed partner onto the rig: revive first
 
 	hide_between( "obj_rappel_complete", undefined );
 

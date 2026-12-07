@@ -73,8 +73,20 @@ main()
 	// tower blackout: everyone is teleported to the same prone spot
 	level thread tower_blackout_coop();
 
-	// rooftop suicide scene
-	pull_to_buddy_on_flag( "apartment_suicide", 1500 );
+	// tower blackout (ambush.gsc:1455-1522): every copy releases its own player after its own ~21 s
+	// freeze. Replicated, the faster copy's ambush_recovered started the village phase (and the 35 s
+	// failed_to_pursue timer) on a copy whose player was still frozen prone.
+	local_flag( "ambush_recovered" );
+
+	// rooftop suicide scene (ambush.gsc:2852-2982): two branches, forced (force_suicide trigger) and
+	// timed. Each ends the other with "level endon": replicated, one copy's branch flag killed the
+	// other copy's running branch before dodamage / slowdown_done -> slow-mo forever, weapons
+	// disabled. Each copy now runs one consistent branch; the force_suicide trigger itself is still
+	// replayed, and apartment_suicide_done still replicates.
+	local_flag( "forced_suicide" );
+	local_flag( "timed_suicide" );
+	// cinematic sync: the scene starts once the squad is on the roof (straggler moved after 4 s)
+	scene_gate( "apartment_suicide", "buddy", 900, 20, 4 );
 
 	// V. Zakhaev must never be killed by the AI-death sync (see 8.)
 	no_remote_kill( "badguy", "script_noteworthy" );

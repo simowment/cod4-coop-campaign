@@ -49,6 +49,13 @@ main()
 	local_trigger( "layer_of_death4" );
 	local_trigger( "falltrigger" );
 
+	// vehicle-activated triggers (jeepride.gsc:277-281, 1071-1076, 1159-1170): their waiters take
+	// 'other' as the hind. A player standing in one would have been replayed onto the partner's copy
+	// with level.player as 'other' -> level.hind = a player, setlookatent on a player.
+	local_trigger( "hindset", "script_noteworthy" );
+	local_trigger( "hindset_hindbombplayer", "script_noteworthy" );
+	local_trigger( "end_hind_action", "script_noteworthy" );
+
 	// 1. the ride: everyone shares one seat
 	jr_hide_between( undefined, "end_ride" );
 

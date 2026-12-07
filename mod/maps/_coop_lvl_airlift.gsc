@@ -67,6 +67,19 @@ main()
 	level thread mark19_puppet_hide();
 	level thread hide_after_flag( "player_putting_down_pilot" );
 
+	// rigs: the Mark 19 seat (level.onMark19, handled in _coop_player) and the pilot carry / putdown.
+	// A downed player is revived before a replayed mount / putdown hit links him.
+	no_down_flag( "player_putting_down_pilot" );
+	links_trigger( "trigger_seaknight" );
+	links_trigger( "trigger_seaknight_gun" );
+	links_trigger( "trig_pilot_putdown" );
+
+	// pull-out / putdown chain: the partner's copy starts its own rig (and stops its 90 s rescue timer)
+	// as soon as the first copy did, not 4 s later
+	fast_flag( "pilot_taken_from_cockpit" );
+	fast_flag( "nuke_section_start" );
+	fast_flag( "obj_get_on_mark_19_complete" );
+
 	// keep both players in the same scene
 	level thread lz_mount_fallback();
 	level thread pilot_pickup_pull();

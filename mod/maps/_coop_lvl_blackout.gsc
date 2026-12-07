@@ -92,6 +92,20 @@ main()
 	blackout_local_by_flag( "flag_set_touching", "hut_tv_on" );
 	blackout_local_by_flag( "flag_set_touching", "tv_movie" );
 	blackout_local_by_flag( "flag_set_touching", "player_near_heli" );
+	// player_in_house (blackout.gsc:1233, blackout_code.gsc:3247-3251/3756/4206): a remote replay is a
+	// set+clear pulse that ran the inside-house scene (Gaz teleports upstairs) and flickered the dark
+	// vision on the copy of the player still outside -> each copy reacts to its own player only
+	blackout_local_by_flag( "flag_set_touching", "player_in_house" );
+	links_trigger( "player_rappel_trigger" );
+
+	// cinematic sync (maps\_coop_scene): the Kamarov field meeting starts when the whole squad is there
+	// (straggler moved to the squadmate after 4 s), so its timed flags line up with the anim on every copy
+	scene_gate( "meeting_begins", "buddy", 1200, 20, 4 );
+	// scene / timeline flags set by script on the first copy: no 4 s hold on the partner
+	fast_flag( "commence_attack" );
+	fast_flag( "go_up_hill" );
+	fast_flag( "field_go" );
+	fast_flag( "player_gets_on_heli" );
 
 	// the flag-gated helpers safe_flag_wait() at once, but blackout.gsc flag_init()s its flags only after
 	// _load (and our postinit) returned, so they are started once the flags exist

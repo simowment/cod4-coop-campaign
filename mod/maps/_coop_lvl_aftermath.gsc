@@ -42,7 +42,9 @@ main()
 	local_flag( "fall" );
 	local_flag( "collapse" );
 	local_flag( "collapse_done" );
-	// "radiation_death" (aftermath.gsc:41) deliberately left shared: the squad dies together.
+	// "radiation_death" (aftermath.gsc:41) deliberately left shared: the squad dies together, and at
+	// the same moment (no 4 s hold; the end barrier lets every copy finish its own white-out).
+	fast_flag( "radiation_death" );
 
 	// triggers that must only react to the local player
 	local_trigger( "force_fall" );   // 2x trigger_radius, stumble-and-fall volumes

@@ -21,9 +21,12 @@
 //    hitting the church (damage_church ac130_code.gsc:152), friendly vehicles / helicopters
 //    killed by level.player (ac130_code.gsc:192, 353, 379) and friendly casualties
 //    (mission_fail_casualties _ac130.gsc:1677) are evaluated on the shooter's own machine; the
-//    framework replicates mission fail (any player fails -> all fail) and friendly AI deaths.
-// 4. Flags: "clear_to_engage", "allow_context_sensative_dialog", "hijacked_vehicles_stopped",
+//    framework replicates mission fail (any player fails -> all fail). Friendly AI deaths are NOT
+//    replicated (only axis deaths are): each copy's casualty count is its own.
+// 4. Flags: "clear_to_engage", "hijacked_vehicles_stopped",
 //    "friendlies_*", "choppers_*", "mission_failed" are story flags -> replicated (default).
+//    "allow_context_sensative_dialog" is set/cleared around every radio line on each copy
+//    (_ac130.gsc:1463, 1538-1541) -> local: replicated, the host's clears muted the client's radio.
 //    "player_changed_weapons" (_ac130.gsc:173) is per-player HUD state -> local (default, name
 //    contains "player_").
 // 5. End: missionEnd -> nextmission (ac130_code.gsc:80-87), host-driven by the framework.
@@ -38,6 +41,7 @@ main()
 	hide_between( undefined, undefined );
 
 	local_flag( "player_changed_weapons" );
+	local_flag( "allow_context_sensative_dialog" );
 
 	// shared kill credit for waitForPlayerKillCount()
 	if ( isdefined( level.coop.handlers ) )

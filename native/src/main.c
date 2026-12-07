@@ -38,6 +38,8 @@ static void cmd_noop(void) {}
 static CmdFn g_cmds[] = {
 	{ 0, "+coop_emote", 0, 0, cmd_noop },
 	{ 0, "-coop_emote", 0, 0, cmd_noop },
+	{ 0, "+coop_menu", 0, 0, cmd_noop },
+	{ 0, "-coop_menu", 0, 0, cmd_noop },
 };
 static void register_noop_cmds(void)
 {

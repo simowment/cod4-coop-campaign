@@ -75,6 +75,16 @@ main()
 	local_trigger( "trigger_fogdist5000" );
 	local_trigger( "intelligence_item" );
 
+	// Stealth escalation: a copy that is really spotted shares it, but clears never travel. Before, the
+	// host (whose AI had no enemy) cleared the client's spotted ~1 s later and pushed that clear back
+	// onto the client mid-firefight, then ignored the client's re-set for 10 s (ping-pong).
+	set_only_flag( "_stealth_spotted" );
+	set_only_flag( "_stealth_found_corpse" );
+
+	// level end (scoutsniper.gsc:4486-4496, flag_set trigger level_complete r803): each player walks into
+	// it himself; the end barrier holds whoever arrives first and pulls a straggler after 20 s
+	local_by_flag( "level_complete" );
+
 	level thread delayed_setup();
 }
 

@@ -50,6 +50,9 @@
 main()
 {
 	shared_flag( "player_interruption" );
+	// set by script (set_flag_on_player_action, hunted.gsc:1208-1216/1295): with the 4 s hold the
+	// partner's copy kept playing the quiet interrogation while the first copy was already loud
+	fast_flag( "player_interruption" );
 	local_flag( "heli_field_stragler_attack" );
 
 	local_trigger( "vision_trigger" );

@@ -67,6 +67,28 @@ main()
 	// story beat: either player opening fire on the exchange alerts both sims
 	shared_flag( "player_attacks_exchange" );
 
+	// The exchange outcome must reach the partner before his own Zakhaev drives off (zakhaev_escaped ->
+	// "Zakhaev escaped" fail, exchange.gsc:2229-2237): no 4 s hold, and the partner's Zakhaev / heli play
+	// the hit natively (exchange_mirror below)
+	fast_flag( "player_attacks_exchange" );
+	fast_flag( "exchange_success" );
+	fast_flag( "heli_destroyed" );
+	level thread exchange_mirror();
+	level thread heli_mirror();
+
+	// rigs and carries own the stance: going down there must not touch it
+	no_down_flag( "player_is_on_turret" );
+	no_down_flag( "player_rappels" );
+	no_down_flag( "price_picked_up" );
+	links_trigger( "rappel_trigger" );
+	links_trigger( "barrett_trigger" );
+
+	// seaknight clocks run per copy (see header): once any squadmate is aboard, missing our own copy's
+	// seaknight is not a fail, our copy just ends the mission (end barrier)
+	flag_init( "coop_squad_boarded" );
+	fast_flag( "coop_squad_boarded" );
+	level.coop_fail_filter = ::seaknight_fail_filter;
+
 	// Macmillan carry state (each sim carries its own Price)
 	local_flag( "price_picked_up" );
 	local_flag( "can_manage_price" );
@@ -124,7 +146,63 @@ delayed_setup()
 	if ( isdefined( level.flag[ "apartment_explosion" ] ) && isdefined( level.flag[ "player_rappels" ] ) )
 		level thread rappel_straggler();
 	if ( isdefined( level.flag[ "player_made_it_to_seaknight" ] ) )
+	{
 		hide_between( "player_made_it_to_seaknight", undefined );
+		level thread report_boarded();
+	}
+}
+
+report_boarded()
+{
+	safe_flag_wait( "player_made_it_to_seaknight" );
+	if ( !safe_flag( "coop_squad_boarded" ) )
+		flag_set( "coop_squad_boarded" );
+}
+
+// level.coop_fail_filter (called from missionFailedWrapper): true = not a squad fail
+seaknight_fail_filter()
+{
+	if ( !safe_flag( "coop_squad_boarded" ) || safe_flag( "player_made_it_to_seaknight" ) )
+		return false;
+	if ( !safe_flag( "seaknight_leaves" ) )
+		return false;
+	maps\_coop::log( "sniperescape: our seaknight left without us, but the squad is aboard -> ending" );
+	iprintlnbold( "Your squad made it out" );
+	thread maps\_utility::nextmission();
+	return true;
+}
+
+// exchange_success from the squadmate: our Zakhaev loses his arm too (the stock fake_damage hook,
+// exchange.gsc:357/1288), instead of running to his car on our copy
+exchange_mirror()
+{
+	waittillframeend;
+	if ( !isdefined( level.flag[ "exchange_success" ] ) )
+		return;
+	safe_flag_wait( "exchange_success" );
+	waittillframeend;
+	if ( !maps\_coop::in_coop() )
+		return;
+	if ( isdefined( level.zakhaev ) && isalive( level.zakhaev ) )
+	{
+		maps\_coop::log( "sniperescape: mirroring the exchange hit" );
+		level.zakhaev notify( "fake_damage" );
+	}
+}
+
+// heli_destroyed from the squadmate: our view-block heli goes down too (exchange.gsc:2042-2050)
+heli_mirror()
+{
+	heli = maps\_vehicle::waittill_vehiclespawn( "view_block_heli" );
+	if ( !isdefined( heli ) )
+		return;
+	heli endon( "death" );
+	heli endon( "death_spiral" );
+	safe_flag_wait( "heli_destroyed" );
+	if ( !maps\_coop::in_coop() )
+		return;
+	maps\_coop::log( "sniperescape: mirroring the heli kill" );
+	heli notify( "death_spiral" );
 }
 
 turret_unhide()
